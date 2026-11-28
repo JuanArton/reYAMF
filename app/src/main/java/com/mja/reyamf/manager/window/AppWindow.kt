@@ -10,7 +10,10 @@ import android.content.IntentFilter
 import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.RenderEffect
+import android.graphics.Shader
 import android.graphics.SurfaceTexture
 import android.graphics.drawable.BitmapDrawable
 import android.hardware.display.DisplayManager
@@ -292,33 +295,21 @@ class AppWindow(
         }
 
         binding.ibFullscreen.setOnClickListener {
-            animateAlpha(binding.clSuperLayout, 1f, 0f)
+            hideSuperLayout()
             YAMFManagerProxy.moveToFullscreen(displayId)
             binding.ibClose.callOnClick()
         }
 
         binding.ibMinimize.setOnClickListener {
-            isSuperShown = false
-            binding.apply {
-                animateAlpha(binding.clSuperLayout, 1f, 0f)
-                binding.clSuperLayout.visibility = View.GONE
-                changeMini()
-            }
+            hideSuperLayout { changeMini() }
         }
 
         binding.ibCollapse.setOnClickListener {
-            isSuperShown = false
-            binding.apply {
-                animateAlpha(binding.clSuperLayout, 1f, 0f)
-                binding.clSuperLayout.visibility = View.GONE
-                changeCollapsed()
-            }
-            true
+            hideSuperLayout { changeCollapsed() }
         }
 
         binding.ibSuperClose.setOnClickListener {
-            isSuperShown = false
-            animateAlpha(binding.clSuperLayout, 1f, 0f)
+            hideSuperLayout()
         }
 
         (surfaceView as? TextureView)?.surfaceTextureListener = this
@@ -404,10 +395,57 @@ class AppWindow(
             superClickJob = CoroutineScope(Dispatchers.Main).launch {
                 delay(DOUBLE_CLICK_TIME_DELTA)
                 if (!isDestroyed && !isSuperShown) {
-                    isSuperShown = true
-                    animateAlpha(binding.clSuperLayout, 0f, 1f)
+                    showSuperLayout()
                 }
             }
+        }
+    }
+
+    private fun showSuperLayout() {
+        if (surfaceView is TextureView) {
+            val bmp = (surfaceView as TextureView).bitmap
+            if (bmp != null) {
+                binding.ivSuperBlur.setImageBitmap(bmp)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    binding.ivSuperBlur.setRenderEffect(
+                        RenderEffect.createBlurEffect(25f, 25f, Shader.TileMode.CLAMP)
+                    )
+                }
+                val surfaceColor = MaterialColors.getColor(binding.root, com.google.android.material.R.attr.colorSurface)
+                binding.vSuperScrim.setBackgroundColor(ColorUtils.setAlphaComponent(surfaceColor, (0.75f * 255).toInt()))
+                binding.ivSuperBlur.visibility = View.VISIBLE
+                binding.vSuperScrim.visibility = View.VISIBLE
+                binding.clSuperLayout.setBackgroundColor(Color.TRANSPARENT)
+            } else {
+                binding.ivSuperBlur.visibility = View.GONE
+                binding.vSuperScrim.visibility = View.GONE
+                binding.clSuperLayout.setBackgroundColor(
+                    MaterialColors.getColor(binding.root, com.google.android.material.R.attr.colorSurface)
+                )
+            }
+        } else {
+            // SurfaceView - keep current implementation (solid colorSurface background)
+            binding.ivSuperBlur.visibility = View.GONE
+            binding.vSuperScrim.visibility = View.GONE
+            binding.clSuperLayout.setBackgroundColor(
+                MaterialColors.getColor(binding.root, com.google.android.material.R.attr.colorSurface)
+            )
+        }
+        isSuperShown = true
+        animateAlpha(binding.clSuperLayout, 0f, 1f)
+    }
+
+    private fun hideSuperLayout(onEnd: (() -> Unit)? = null) {
+        isSuperShown = false
+        animateAlpha(binding.clSuperLayout, 1f, 0f) {
+            binding.clSuperLayout.visibility = View.GONE
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                binding.ivSuperBlur.setRenderEffect(null)
+            }
+            binding.ivSuperBlur.setImageDrawable(null)
+            binding.ivSuperBlur.visibility = View.GONE
+            binding.vSuperScrim.visibility = View.GONE
+            onEnd?.invoke()
         }
     }
 
@@ -454,6 +492,11 @@ class AppWindow(
     fun onDestroy() {
         if (isDestroyed) return
         isDestroyed = true
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            binding.ivSuperBlur.setRenderEffect(null)
+        }
+        binding.ivSuperBlur.setImageDrawable(null)
 
         superClickJob?.cancel()
         superClickJob = null
