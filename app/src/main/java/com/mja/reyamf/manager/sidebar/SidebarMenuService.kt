@@ -242,10 +242,16 @@ class SidebarMenuService() : LifecycleService() {
         }
 
         val clickListener: (AppInfo) -> Unit = {
-            hideMenu()
-            lifecycleScope.launch {
-                delay(200)
+            val animSpeed = config.animationSpeed
+            if (animSpeed <= 0f) {
                 YAMFManagerProxy.createWindowUserspace(it)
+                hideMenu()
+            } else {
+                hideMenu()
+                runMain {
+                    delay(minOf(200L, animSpeed.toLong()))
+                    YAMFManagerProxy.createWindowUserspace(it)
+                }
             }
         }
 
