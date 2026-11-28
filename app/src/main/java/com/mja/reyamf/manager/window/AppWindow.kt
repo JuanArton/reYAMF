@@ -115,6 +115,7 @@ class AppWindow(
     private var params = WindowManager.LayoutParams()
     private var paramsBg = WindowManager.LayoutParams()
     private var backGestureJob: Job? = null
+    private var superClickJob: Job? = null
     private var lastClickTime = 0L
     private val DOUBLE_CLICK_TIME_DELTA: Long = 300
     private var isSuperShown = false
@@ -260,8 +261,7 @@ class AppWindow(
         }
 
         binding.ibSuper.setOnClickListener {
-            isSuperShown = true
-            animateAlpha(binding.clSuperLayout, 0f, 1f)
+            handleSuperClick()
         }
 
         binding.cvBarClickMask.setOnTouchListener { _, event ->
@@ -271,6 +271,12 @@ class AppWindow(
         }
 
         binding.cvBarSideClickMask.setOnTouchListener { _, event ->
+            moveGestureDetector.onTouchEvent(event)
+            moveToTopIfNeed(event)
+            false
+        }
+
+        binding.ibSuper.setOnTouchListener { _, event ->
             moveGestureDetector.onTouchEvent(event)
             moveToTopIfNeed(event)
             false
@@ -376,13 +382,39 @@ class AppWindow(
     private fun handleBarDoubleClick() {
         val clickTime = System.currentTimeMillis()
         if (clickTime - lastClickTime < DOUBLE_CLICK_TIME_DELTA) {
+            superClickJob?.cancel()
+            superClickJob = null
+            lastClickTime = 0L
             performClose()
+        } else {
+            lastClickTime = clickTime
         }
-        lastClickTime = clickTime
+    }
+
+    private fun handleSuperClick() {
+        val clickTime = System.currentTimeMillis()
+        if (clickTime - lastClickTime < DOUBLE_CLICK_TIME_DELTA) {
+            superClickJob?.cancel()
+            superClickJob = null
+            lastClickTime = 0L
+            performClose()
+        } else {
+            lastClickTime = clickTime
+            superClickJob?.cancel()
+            superClickJob = CoroutineScope(Dispatchers.Main).launch {
+                delay(DOUBLE_CLICK_TIME_DELTA)
+                if (!isDestroyed && !isSuperShown) {
+                    isSuperShown = true
+                    animateAlpha(binding.clSuperLayout, 0f, 1f)
+                }
+            }
+        }
     }
 
     private fun performClose() {
         isResize = false
+        superClickJob?.cancel()
+        superClickJob = null
         backGestureJob?.cancel()
         backGestureJob = null
 
@@ -423,6 +455,8 @@ class AppWindow(
         if (isDestroyed) return
         isDestroyed = true
 
+        superClickJob?.cancel()
+        superClickJob = null
         backGestureJob?.cancel()
         // Stop async injection before tearing down views
         injectionJob?.cancel()

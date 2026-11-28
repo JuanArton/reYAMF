@@ -59,6 +59,7 @@ import com.mja.reyamf.xposed.utils.getTopRootTask
 import com.mja.reyamf.xposed.utils.log
 import com.mja.reyamf.xposed.utils.registerReceiver
 import com.mja.reyamf.xposed.utils.startAuto
+import de.robv.android.xposed.XposedHelpers
 import rikka.hidden.compat.ActivityManagerApis
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -107,7 +108,18 @@ object YAMFManager : IYAMFManager.Stub() {
     private val pendingStartCmds = ConcurrentHashMap<Int, StartCmd>()
     private var sharedTaskStackListener: android.app.ITaskStackListener? = null
 
+    /**
+     * Maps displayId → set of package names currently visible/active on that reYAMF virtual display.
+     * Used by ActivityStarterHook to decide whether a launch should be redirected.
+     */
+    val displayPackages = ConcurrentHashMap<Int, MutableSet<String>>()
+
+    /** Maps taskId → virtual displayId so onTaskRemoved(int taskId) can clean up dead sessions. */
+    private val taskDisplayMap = ConcurrentHashMap<Int, Int>()
+
     lateinit var config: Config
+    val isReady: Boolean
+        get() = ::config.isInitialized
     val configFile = File("/data/system/reYAMF.json")
     private var openWindowCount = 0
     private val iOpenCountListenerSet = mutableSetOf<IOpenCountListener>()
@@ -151,6 +163,13 @@ object YAMFManager : IYAMFManager.Stub() {
         ensureSharedTaskStackListener()
     }
 
+    private fun getTaskDisplayId(taskInfo: ActivityManager.RunningTaskInfo?): Int? {
+        if (taskInfo == null) return null
+        return runCatching {
+            XposedHelpers.getIntField(taskInfo, "displayId")
+        }.getOrNull()
+    }
+
     private fun ensureSharedTaskStackListener() {
         if (sharedTaskStackListener != null) return
         runCatching {
@@ -158,31 +177,58 @@ object YAMFManager : IYAMFManager.Stub() {
                 when (method.name) {
                     "onTaskMovedToFront" -> {
                         val taskInfo = args.getOrNull(0) as? ActivityManager.RunningTaskInfo
-                        val taskDisplayId = taskInfo?.let { runCatching { it.getObject("displayId") as? Int }.getOrNull() }
+                        val taskDisplayId = getTaskDisplayId(taskInfo)
                         if (taskInfo != null && taskDisplayId != null && sessions.containsKey(taskDisplayId)) {
                             notifyTaskUpdated(taskDisplayId, taskInfo)
                         }
                     }
                     "onTaskDescriptionChanged" -> {
                         val taskInfo = args.getOrNull(0) as? ActivityManager.RunningTaskInfo
-                        val taskDisplayId = taskInfo?.let { runCatching { it.getObject("displayId") as? Int }.getOrNull() }
+                        val taskDisplayId = getTaskDisplayId(taskInfo)
                         if (taskInfo != null && taskDisplayId != null && sessions.containsKey(taskDisplayId) && taskInfo.isVisible) {
                             notifyTaskUpdated(taskDisplayId, taskInfo)
                         }
                     }
                     "onTaskRemovalStarted" -> {
                         val taskInfo = args.getOrNull(0) as? ActivityManager.RunningTaskInfo
-                        val taskDisplayId = taskInfo?.let { runCatching { it.getObject("displayId") as? Int }.getOrNull() }
+                        val taskDisplayId = getTaskDisplayId(taskInfo)
                         if (taskDisplayId != null && sessions.containsKey(taskDisplayId)) {
-                            notifyTaskRemoved(taskDisplayId)
+                            handleTaskEnded(taskDisplayId, taskInfo?.taskId ?: -1, "onTaskRemovalStarted")
+                        }
+                    }
+                    "onTaskRemoved" -> {
+                        val removedTaskId = args.getOrNull(0) as? Int
+                        val taskDisplayId = removedTaskId?.let { taskDisplayMap.remove(it) }
+                        if (taskDisplayId != null && sessions.containsKey(taskDisplayId)) {
+                            handleTaskEnded(taskDisplayId, removedTaskId, "onTaskRemoved")
                         }
                     }
                 }
             }
             Instances.activityTaskManager.registerTaskStackListener(listener)
             sharedTaskStackListener = listener
+            log(TAG, "Registered shared TaskStackListener")
         }.onFailure {
             log(TAG, "Failed to register shared TaskStackListener", it)
+        }
+    }
+
+    private fun handleTaskEnded(displayId: Int, endedTaskId: Int, source: String) {
+        if (endedTaskId >= 0) taskDisplayMap.remove(endedTaskId)
+        val token = Binder.clearCallingIdentity()
+        val remaining = try {
+            runCatching {
+                Instances.activityTaskManager.getAllRootTaskInfosOnDisplay(displayId)
+                    .count { it.taskId != endedTaskId }
+            }.getOrDefault(0)
+        } finally {
+            Binder.restoreCallingIdentity(token)
+        }
+        if (remaining == 0) {
+            log(TAG, "$source display=$displayId taskId=$endedTaskId remaining=0, removing window")
+            notifyTaskRemoved(displayId)
+        } else {
+            log(TAG, "$source display=$displayId taskId=$endedTaskId remaining=$remaining, keeping window")
         }
     }
 
@@ -205,8 +251,51 @@ object YAMFManager : IYAMFManager.Stub() {
 
     fun removeWindow(id: Int) {
         windowList.remove(id)
+        displayPackages.remove(id)
+        taskDisplayMap.entries.removeIf { it.value == id }
         currentDisplayId = if (windowList.isNotEmpty()) windowList[0] else 0
         notifyTopDisplayChanged(currentDisplayId)
+    }
+
+    fun hasActiveSessions(): Boolean = sessions.isNotEmpty()
+
+    fun debugActiveDisplays(): String {
+        return "sessions=${sessions.keys}, displayPackages=$displayPackages"
+    }
+
+    /**
+     * Returns the reYAMF virtual display ID on which [packageName] is currently active,
+     * or null if the package is not running in any reYAMF window.
+     *
+     * First checks the in-memory [displayPackages] cache (populated by notifyTaskUpdated).
+     * If not found there, falls back to scanning all root tasks on each active display via ATMS.
+     */
+    fun findDisplayIdForPackage(packageName: String): Int? {
+        // 1. Fast path: in-memory cache (only for still-active sessions)
+        for ((displayId, packages) in displayPackages) {
+            if (sessions.containsKey(displayId) && packageName in packages) return displayId
+        }
+        // 2. Slow path: query ATMS for each active display under system_server identity
+        val token = Binder.clearCallingIdentity()
+        try {
+            for (displayId in sessions.keys) {
+                runCatching {
+                    Instances.activityTaskManager.getAllRootTaskInfosOnDisplay(displayId).forEach { task ->
+                        val topPkg = task.topActivity?.packageName
+                        val basePkg = task.baseActivity?.packageName
+                        if (topPkg == packageName || basePkg == packageName) {
+                            displayPackages.getOrPut(displayId) { ConcurrentHashMap.newKeySet() }.add(packageName)
+                            return displayId
+                        }
+                    }
+                }.onFailure {
+                    log(TAG, "findDisplayIdForPackage scan failed for display $displayId", it)
+                }
+            }
+        } finally {
+            Binder.restoreCallingIdentity(token)
+        }
+        return null
     }
 
     fun isTop(id: Int) = if (windowList.isNotEmpty()) windowList[0] == id else true
@@ -285,6 +374,7 @@ object YAMFManager : IYAMFManager.Stub() {
             runCatching {
                 forEachWindowClient { it.onTaskRemoved(displayId) }
                 pendingStartCmds.remove(displayId)
+                displayPackages.remove(displayId)
                 sessions.remove(displayId)?.release()
                 removeWindow(displayId)
             }.onFailure {
@@ -338,6 +428,20 @@ object YAMFManager : IYAMFManager.Stub() {
                         }
                     }
                 }
+
+                // Track which packages & taskIds are active on this virtual display
+                taskDisplayMap[taskInfo.taskId] = displayId
+                val pkgsOnDisplay = displayPackages.getOrPut(displayId) {
+                    ConcurrentHashMap.newKeySet()
+                }
+                // Collect all known packages for this task
+                val added = listOfNotNull(
+                    packageName,
+                    taskInfo.topActivity?.packageName,
+                    taskInfo.baseActivity?.packageName
+                )
+                added.forEach { pkg -> pkgsOnDisplay.add(pkg) }
+                log(TAG, "notifyTaskUpdated display=$displayId taskId=${taskInfo.taskId} added=$added tracked=$pkgsOnDisplay")
 
                 val bundle = Bundle().apply {
                     putInt("taskId", taskInfo.taskId)
@@ -618,7 +722,20 @@ object YAMFManager : IYAMFManager.Stub() {
             // VirtualDisplay.  Doing this earlier would leave the VD surface-less which causes it
             // to mirror Display 0 — producing the "duplicated screen" and duplicate-touch crashes.
             if (surface != null) {
-                pendingStartCmds.remove(displayId)?.startAuto(displayId)
+                pendingStartCmds.remove(displayId)?.also { cmd ->
+                    cmd.startAuto(displayId)
+                    // Eagerly seed displayPackages with the starting package or tasks on displayId
+                    val pkgs = displayPackages.getOrPut(displayId) { ConcurrentHashMap.newKeySet() }
+                    cmd.componentName?.packageName?.let { pkgs.add(it) }
+                    runCatching {
+                        Instances.activityTaskManager.getAllRootTaskInfosOnDisplay(displayId).forEach { task ->
+                            taskDisplayMap[task.taskId] = displayId
+                            task.topActivity?.packageName?.let { pkgs.add(it) }
+                            task.baseActivity?.packageName?.let { pkgs.add(it) }
+                        }
+                    }
+                    log(TAG, "setWindowSurface display=$displayId seeded packages=$pkgs (cmd=$cmd)")
+                }
             }
         }
     }
@@ -660,6 +777,7 @@ object YAMFManager : IYAMFManager.Stub() {
     override fun destroyWindow(displayId: Int) {
         runMain {
             pendingStartCmds.remove(displayId)
+            displayPackages.remove(displayId)
             sessions.remove(displayId)?.release()
             removeWindow(displayId)
         }

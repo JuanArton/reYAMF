@@ -70,4 +70,5 @@
     <string name="fullscreen">Fullscreen</string>
     <string name="collapse">Collapse</string>
     <string name="close">Close</string>
+    <string name="redirect_intent_to_freeform">Redirect App Intents to Freeform</string>
 </resources>

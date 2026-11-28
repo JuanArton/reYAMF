@@ -37,6 +37,7 @@ class HookSystem : IXposedHookZygoteInit, IXposedHookLoadPackage {
         log(TAG, "buildtype: ${BuildConfig.VERSION_NAME}(${BuildConfig.VERSION_CODE}) ${BuildConfig.BUILD_TYPE}")
         EzXHelperInit.initHandleLoadPackage(lpparam)
         Initiator.init(lpparam.classLoader)
+        ActivityStarterHook.install(lpparam.classLoader)
 
          var serviceManagerHook: XC_MethodHook.Unhook? = null
          serviceManagerHook = findMethod("android.os.ServiceManager") {

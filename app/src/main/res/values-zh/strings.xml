@@ -69,4 +69,5 @@
     <string name="fullscreen">Fullscreen</string>
     <string name="collapse">Collapse</string>
     <string name="close">Close</string>
+    <string name="redirect_intent_to_freeform">重定向意图到已有自由窗口</string>
 </resources>

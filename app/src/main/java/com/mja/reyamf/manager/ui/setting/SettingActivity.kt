@@ -76,6 +76,7 @@ class SettingActivity : AppCompatActivity() {
             sHookLauncherHookTransientTaskbar.isChecked = config.hookLauncher.hookTransientTaskbar
             sUseAppList.isChecked = preference.getBoolean("useAppList", true)
             sForceShowIME.isChecked = config.showForceShowIME
+            sRedirectIntentToFreeform.isChecked = config.redirectIntentToFreeform
             sliderRounded.value = config.windowRoundedCorner.toFloat()
             val normalizedAnimSpeed = (if (config.animationSpeed >= 5100f) 300f else config.animationSpeed)
                 .coerceIn(0f, 2000f)
@@ -231,6 +232,7 @@ class SettingActivity : AppCompatActivity() {
             config.hookLauncher.hookPopup = sHookLauncherHookPopup.isChecked
             config.hookLauncher.hookTransientTaskbar = sHookLauncherHookTransientTaskbar.isChecked
             config.showForceShowIME = sForceShowIME.isChecked
+            config.redirectIntentToFreeform = sRedirectIntentToFreeform.isChecked
             preference.edit().putBoolean("useAppList", sUseAppList.isChecked).apply()
             YAMFManagerProxy.updateConfig(gson.toJson(config))
         }
