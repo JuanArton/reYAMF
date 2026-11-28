@@ -64,6 +64,7 @@
     <string name="super_description">Super</string>
     <string name="animation_speed">Animation Speed</string>
     <string name="default_speed">Default</string>
+    <string name="disabled">Disabled</string>
     <string name="_300">300</string>
     <string name="minimize">Minimize</string>
     <string name="fullscreen">Fullscreen</string>

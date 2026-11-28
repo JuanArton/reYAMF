@@ -35,7 +35,12 @@ data class Config(
     var sidebarTransparency: Int = 80,
     var windowRoundedCorner: Int = 20,
     var sidebarPosition: Boolean = false,
-    var animationSpeed: Float = 5100f
+    /*
+     * animationSpeed: duration in milliseconds for window animations.
+     * 0   = disabled (instant, no animation)
+     * 1–2000 = animation duration in ms (default: 300ms)
+     */
+    var animationSpeed: Float = 300f
 ) {
     data class HookLauncher(
         var hookRecents: Boolean = true,

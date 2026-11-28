@@ -28,7 +28,7 @@ object ITaskStackListenerProxy {
         }
         return ByteBuddy()
             .subclass(ITaskStackListener.Stub::class.java)
-            .method(ElementMatchers.any())
+            .method(ElementMatchers.isDeclaredBy(ITaskStackListener::class.java))
             .intercept(MethodDelegation.to(object {
                 @RuntimeType
                 fun intercept(

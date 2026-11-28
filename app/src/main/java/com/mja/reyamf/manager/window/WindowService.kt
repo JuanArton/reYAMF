@@ -18,9 +18,11 @@ class WindowService : LifecycleService() {
 
     private val activeWindows = mutableMapOf<Int, AppWindow>()
     private var isRegistered = false
+    @Volatile
+    private var isServiceDestroyed = false
 
     private val serviceConnectedListener: () -> Unit = {
-        if (!isRegistered) {
+        if (!isRegistered && !isServiceDestroyed) {
             runCatching {
                 YAMFManagerProxy.registerWindowClient(windowClient)
                 isRegistered = true
@@ -33,8 +35,11 @@ class WindowService : LifecycleService() {
 
     private val windowClient = object : IWindowClient.Stub() {
         override fun onWindowCreated(displayId: Int, windowConfig: Bundle) {
+            if (isServiceDestroyed) {
+                throw IllegalStateException("WindowService is destroyed")
+            }
             lifecycleScope.launch(Dispatchers.Main) {
-                if (activeWindows.containsKey(displayId)) return@launch
+                if (isServiceDestroyed || activeWindows.containsKey(displayId)) return@launch
                 Log.d(TAG, "onWindowCreated: displayId=$displayId")
                 val appWindow = AppWindow(
                     context = this@WindowService,
@@ -97,6 +102,7 @@ class WindowService : LifecycleService() {
     }
 
     override fun onDestroy() {
+        isServiceDestroyed = true
         YAMFManagerProxy.removeServiceConnectedListener(serviceConnectedListener)
         runCatching {
             if (isRegistered) {

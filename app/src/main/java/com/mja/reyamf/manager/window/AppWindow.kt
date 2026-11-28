@@ -359,9 +359,13 @@ class AppWindow(
             ) {
                 setBackgroundWrapContent()
 
-                CoroutineScope(Dispatchers.Main).launch {
-                    delay(200)
+                if (config.animationSpeed <= 0f) {
                     binding.cvParent.strokeWidth = 2.dpToPx().toInt()
+                } else {
+                    CoroutineScope(Dispatchers.Main).launch {
+                        delay(200)
+                        binding.cvParent.strokeWidth = 2.dpToPx().toInt()
+                    }
                 }
 
                 isResize = true
@@ -393,19 +397,23 @@ class AppWindow(
             }
         }
 
-        CoroutineScope(Dispatchers.IO).launch {
-            delay(200)
+        if (config.animationSpeed <= 0f) {
+            onDestroy()
+        } else {
+            CoroutineScope(Dispatchers.IO).launch {
+                delay(200)
 
-            withContext(Dispatchers.Main) {
-                animateScaleThenResize(
-                    binding.cvParent,
-                    1F, 1F,
-                    0F, 0F,
-                    0.5F, 0.5F,
-                    0, 0,
-                    context
-                ) {
-                    onDestroy()
+                withContext(Dispatchers.Main) {
+                    animateScaleThenResize(
+                        binding.cvParent,
+                        1F, 1F,
+                        0F, 0F,
+                        0.5F, 0.5F,
+                        0, 0,
+                        context
+                    ) {
+                        onDestroy()
+                    }
                 }
             }
         }
@@ -722,12 +730,20 @@ class AppWindow(
                 setParentWrapContent()
                 binding.cvappIcon.visibility = View.VISIBLE
 
-                CoroutineScope(Dispatchers.Main).launch {
-                    delay(200)
+                if (config.animationSpeed <= 0f) {
                     if (orientation == 0) {
                         binding.rlBarControllerBottom.visibility = View.VISIBLE
                     } else {
                         binding.rlBarControllerSide.visibility = View.VISIBLE
+                    }
+                } else {
+                    CoroutineScope(Dispatchers.Main).launch {
+                        delay(200)
+                        if (orientation == 0) {
+                            binding.rlBarControllerBottom.visibility = View.VISIBLE
+                        } else {
+                            binding.rlBarControllerSide.visibility = View.VISIBLE
+                        }
                     }
                 }
 
@@ -740,14 +756,20 @@ class AppWindow(
     private fun collapseWindow() {
         isCollapsed = true
 
-        CoroutineScope(Dispatchers.Main).launch {
-            delay(200)
-
+        val performCollapse = {
             animateResize(binding.cvBackground, binding.cvBackground.width, 0, binding.cvBackground.height, 0, context) {
                 binding.cvappIcon.visibility = View.VISIBLE
                 binding.background.visibility = View.GONE
                 animateResize(binding.appIcon, 0, 40.dpToPx().toInt(), 0, 40.dpToPx().toInt(), context)
                 isResize = true
+            }
+        }
+        if (config.animationSpeed <= 0f) {
+            performCollapse()
+        } else {
+            CoroutineScope(Dispatchers.Main).launch {
+                delay(200)
+                performCollapse()
             }
         }
     }

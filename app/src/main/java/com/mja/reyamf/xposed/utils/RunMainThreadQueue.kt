@@ -2,18 +2,32 @@ package com.mja.reyamf.xposed.utils
 
 import com.mja.reyamf.common.runMain
 import kotlinx.coroutines.CoroutineScope
-import java.util.LinkedList
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.AtomicBoolean
 
 object RunMainThreadQueue {
-    private val queue = LinkedList<suspend CoroutineScope.() -> Unit>()
+    private val queue = ConcurrentLinkedQueue<suspend CoroutineScope.() -> Unit>()
+    private val isDraining = AtomicBoolean(false)
 
-    @Synchronized
     fun add(run: suspend CoroutineScope.() -> Unit) {
         queue.offer(run)
-        if (queue.size == 1) {
+        if (isDraining.compareAndSet(false, true)) {
             runMain {
-                while (queue.isNotEmpty()) {
-                    queue.poll()?.invoke(this)
+                try {
+                    while (true) {
+                        val task = queue.poll()
+                        if (task == null) {
+                            isDraining.set(false)
+                            // Re-check in case an item was offered right before isDraining was cleared
+                            if (queue.isNotEmpty() && isDraining.compareAndSet(false, true)) {
+                                continue
+                            }
+                            break
+                        }
+                        runCatching { task.invoke(this) }
+                    }
+                } catch (_: Throwable) {
+                    isDraining.set(false)
                 }
             }
         }

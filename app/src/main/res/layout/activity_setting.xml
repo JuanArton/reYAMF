@@ -178,9 +178,9 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="10dp"
-                android:stepSize="100"
+                android:stepSize="50"
                 android:valueFrom="0"
-                android:valueTo="5100"
+                android:valueTo="2000"
                 app:layout_constraintEnd_toStartOf="@+id/tvAnimationSpeedValue"
                 app:layout_constraintStart_toStartOf="parent"
                 app:layout_constraintTop_toBottomOf="@+id/tvAnimationSpeed" />

@@ -77,12 +77,19 @@ class SettingActivity : AppCompatActivity() {
             sUseAppList.isChecked = preference.getBoolean("useAppList", true)
             sForceShowIME.isChecked = config.showForceShowIME
             sliderRounded.value = config.windowRoundedCorner.toFloat()
-            sliderAnimationSpeed.value = config.animationSpeed
+            val normalizedAnimSpeed = (if (config.animationSpeed >= 5100f) 300f else config.animationSpeed)
+                .coerceIn(0f, 2000f)
+                .let { (it / 50f).toInt() * 50f }
+            config.animationSpeed = normalizedAnimSpeed
+            sliderAnimationSpeed.value = normalizedAnimSpeed
+            sliderAnimationSpeed.setLabelFormatter { value ->
+                if (value == 0f) getString(R.string.disabled) else "${value.toInt()} ms"
+            }
             tvRoundedValue.text = "${config.windowRoundedCorner}"
-            tvAnimationSpeedValue.text = if (config.animationSpeed == 5100f){
-                getString(R.string.default_speed)
-            } else{
-                "${config.animationSpeed.toFloat()}"
+            tvAnimationSpeedValue.text = if (normalizedAnimSpeed == 0f) {
+                getString(R.string.disabled)
+            } else {
+                "${normalizedAnimSpeed.toInt()} ms"
             }
 
             btnSurface.text = when (config.surfaceView) {
@@ -169,10 +176,10 @@ class SettingActivity : AppCompatActivity() {
                 override fun onStartTrackingTouch(slider: Slider) {}
 
                 override fun onStopTrackingTouch(slider: Slider) {
-                    tvAnimationSpeedValue.text = if (slider.value == 5100f){
-                        getString(R.string.default_speed)
-                    } else{
-                        "${slider.value.toInt()}"
+                    tvAnimationSpeedValue.text = if (slider.value == 0f) {
+                        getString(R.string.disabled)
+                    } else {
+                        "${slider.value.toInt()} ms"
                     }
                     config.animationSpeed = slider.value
                     YAMFManagerProxy.updateConfig(gson.toJson(config))

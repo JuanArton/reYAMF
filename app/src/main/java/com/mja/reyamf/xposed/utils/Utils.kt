@@ -172,6 +172,35 @@ fun vibratePhone(context: Context) {
     vibrator.vibrate(VibrationEffect.createOneShot(5, VibrationEffect.DEFAULT_AMPLITUDE))
 }
 
+/**
+ * Returns the effective animation duration in ms from config and system animator scale.
+ * Returns 0L when animations are disabled (animationSpeed <= 0).
+ */
+private fun getEffectiveAnimationDuration(context: Context?): Long {
+    val rawSpeed = try {
+        gson.fromJson(YAMFManagerProxy.configJson, YAMFConfig::class.java).animationSpeed
+    } catch (e: Exception) {
+        try {
+            gson.fromJson(YAMFManager.configJson, YAMFConfig::class.java).animationSpeed
+        } catch (e2: Exception) {
+            300f
+        }
+    }
+    // Map legacy 5100f sentinel to default 300ms
+    val speed = if (rawSpeed >= 5100f) 300f else rawSpeed
+    if (speed <= 0f) return 0L
+
+    val scale = if (context != null) {
+        try {
+            Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE)
+        } catch (e: Settings.SettingNotFoundException) {
+            1.0f
+        }
+    } else 1.0f
+
+    return (speed * scale).toLong().coerceAtLeast(1L)
+}
+
 fun animateResize(
     view: View,
     startWidth: Int,
@@ -182,43 +211,31 @@ fun animateResize(
     baseDuration: Long = 300L,
     onEnd: (() -> Unit)? = null
 ) {
-    val scale = try {
-        Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE)
-    } catch (e: Settings.SettingNotFoundException) {
-        1.0f // fallback to normal scale if not found
+    val duration = getEffectiveAnimationDuration(context)
+    if (duration <= 0L) {
+        val params = view.layoutParams
+        params.width = endWidth
+        params.height = endHeight
+        view.layoutParams = params
+        onEnd?.invoke()
+        return
     }
 
-    val config = try {
-        gson.fromJson(YAMFManagerProxy.configJson, YAMFConfig::class.java)
-    } catch (e: Exception) {
-        gson.fromJson(YAMFManager.configJson, YAMFConfig::class.java)
-    }
-    val adjustedDuration = (if (config.animationSpeed < 5100) config.animationSpeed else 300).toLong()
-
-    val widthAnimator = ValueAnimator.ofInt(startWidth, endWidth).apply {
-        addUpdateListener { animator ->
-            val value = animator.animatedValue as Int
-            val params = view.layoutParams
-            params.width = value
-            view.layoutParams = params
-        }
-    }
-
-    val heightAnimator = ValueAnimator.ofInt(startHeight, endHeight).apply {
-        addUpdateListener { animator ->
-            val value = animator.animatedValue as Int
-            val params = view.layoutParams
-            params.height = value
-            view.layoutParams = params
-        }
-    }
-
-    AnimatorSet().apply {
-        playTogether(widthAnimator, heightAnimator)
-        duration = adjustedDuration
+    // Single ValueAnimator interpolates both width and height in one layout pass per frame
+    view.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+    ValueAnimator.ofFloat(0f, 1f).apply {
+        this.duration = duration
         interpolator = AccelerateDecelerateInterpolator()
+        addUpdateListener { animator ->
+            val fraction = animator.animatedFraction
+            val params = view.layoutParams
+            params.width = (startWidth + (endWidth - startWidth) * fraction).toInt()
+            params.height = (startHeight + (endHeight - startHeight) * fraction).toInt()
+            view.layoutParams = params
+        }
         addListener(object : AnimatorListenerAdapter() {
             override fun onAnimationEnd(animation: Animator) {
+                view.setLayerType(View.LAYER_TYPE_NONE, null)
                 onEnd?.invoke()
             }
         })
@@ -240,32 +257,31 @@ fun animateScaleThenResize(
     baseDuration: Long = 300L,
     onEnd: (() -> Unit)? = null
 ) {
-    val scale = try {
-        Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE)
-    } catch (e: Settings.SettingNotFoundException) {
-        1.0f
+    val duration = getEffectiveAnimationDuration(context)
+    if (duration <= 0L) {
+        val params = view.layoutParams
+        params.width = endWidth
+        params.height = endHeight
+        view.layoutParams = params
+        onEnd?.invoke()
+        return
     }
 
-    val config = try {
-        gson.fromJson(YAMFManagerProxy.configJson, YAMFConfig::class.java)
-    } catch (e: Exception) {
-        gson.fromJson(YAMFManager.configJson, YAMFConfig::class.java)
-    }
-    val adjustedDuration = (if (config.animationSpeed < 5100) config.animationSpeed else 300 * scale).toLong()
-
+    view.setLayerType(View.LAYER_TYPE_HARDWARE, null)
     val scaleAnimation = ScaleAnimation(
         startX, endX,
         startY, endY,
         Animation.RELATIVE_TO_SELF, pivotX,
         Animation.RELATIVE_TO_SELF, pivotY
     ).apply {
-        duration = adjustedDuration
+        this.duration = duration
         fillAfter = false
         interpolator = AccelerateDecelerateInterpolator()
         setAnimationListener(object : Animation.AnimationListener {
             override fun onAnimationStart(animation: Animation?) {}
 
             override fun onAnimationEnd(animation: Animation?) {
+                view.setLayerType(View.LAYER_TYPE_NONE, null)
                 val params = view.layoutParams
                 params.width = endWidth
                 params.height = endHeight
@@ -281,21 +297,29 @@ fun animateScaleThenResize(
 }
 
 
-fun animateAlpha(view: View, startAlpha: Float, endAlpha: Float, onEnd: (() -> Unit)? = null) {
-    if (endAlpha == 1F) view.visibility = View.VISIBLE
-    val animation1 = AlphaAnimation(startAlpha, endAlpha)
-    animation1.duration = 300
+fun animateAlpha(view: View, startAlpha: Float, endAlpha: Float, context: Context? = null, onEnd: (() -> Unit)? = null) {
+    val duration = getEffectiveAnimationDuration(context ?: view.context)
+    if (duration <= 0L) {
+        view.animate().cancel()
+        view.visibility = if (endAlpha == 0f) View.GONE else View.VISIBLE
+        view.alpha = if (endAlpha == 0f) 1f else endAlpha
+        onEnd?.invoke()
+        return
+    }
 
-    animation1.setAnimationListener(object : Animation.AnimationListener {
-        override fun onAnimationStart(animation: Animation?) {}
-
-        override fun onAnimationEnd(animation: Animation?) {
+    view.animate().cancel()
+    if (endAlpha > 0f) view.visibility = View.VISIBLE
+    view.alpha = startAlpha
+    view.animate()
+        .alpha(endAlpha)
+        .setDuration(duration)
+        .withLayer()
+        .withEndAction {
+            if (endAlpha == 0f) {
+                view.visibility = View.GONE
+                view.alpha = 1f
+            }
             onEnd?.invoke()
         }
-
-        override fun onAnimationRepeat(animation: Animation?) {}
-    })
-
-    view.startAnimation(animation1)
-    if (endAlpha == 1F) view.visibility = View.VISIBLE else view.visibility = View.GONE
+        .start()
 }
