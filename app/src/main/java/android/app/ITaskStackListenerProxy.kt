@@ -1,47 +1,53 @@
 package android.app
 
-import net.bytebuddy.ByteBuddy
-import net.bytebuddy.android.AndroidClassLoadingStrategy
-import net.bytebuddy.implementation.MethodDelegation
-import net.bytebuddy.implementation.bind.annotation.AllArguments
-import net.bytebuddy.implementation.bind.annotation.Origin
-import net.bytebuddy.implementation.bind.annotation.RuntimeType
-import net.bytebuddy.matcher.ElementMatchers
-import java.io.File
 import java.lang.reflect.Method
 
 object ITaskStackListenerProxy {
-    val byteBuddyStrategy = AndroidClassLoadingStrategy.Wrapping(File("/data/system/reYAMF").also { it.mkdirs() })
+    private val onTaskMovedToFrontMethod: Method by lazy {
+        TaskStackListener::class.java.getMethod(
+            "onTaskMovedToFront",
+            ActivityManager.RunningTaskInfo::class.java
+        )
+    }
+    private val onTaskDescriptionChangedMethod: Method by lazy {
+        TaskStackListener::class.java.getMethod(
+            "onTaskDescriptionChanged",
+            ActivityManager.RunningTaskInfo::class.java
+        )
+    }
+    private val onTaskRemovalStartedMethod: Method by lazy {
+        TaskStackListener::class.java.getMethod(
+            "onTaskRemovalStarted",
+            ActivityManager.RunningTaskInfo::class.java
+        )
+    }
+    private val onTaskRemovedMethod: Method by lazy {
+        TaskStackListener::class.java.getMethod(
+            "onTaskRemoved",
+            Int::class.javaPrimitiveType
+        )
+    }
+
     fun newInstance(
-        classLoader: ClassLoader,
+        @Suppress("UNUSED_PARAMETER") classLoader: ClassLoader,
         intercept: (Array<Any?>, Method) -> Any?
     ): ITaskStackListener {
-        val combinedLoader = object : ClassLoader(classLoader) {
-            override fun loadClass(name: String, resolve: Boolean): Class<*> {
-                return try {
-                    classLoader.loadClass(name)
-                } catch (e: ClassNotFoundException) {
-                    val moduleLoader = ITaskStackListenerProxy::class.java.classLoader
-                    moduleLoader?.loadClass(name) ?: throw e
-                }
+        return object : TaskStackListener() {
+            override fun onTaskMovedToFront(taskInfo: ActivityManager.RunningTaskInfo?) {
+                intercept(arrayOf(taskInfo), onTaskMovedToFrontMethod)
+            }
+
+            override fun onTaskDescriptionChanged(taskInfo: ActivityManager.RunningTaskInfo?) {
+                intercept(arrayOf(taskInfo), onTaskDescriptionChangedMethod)
+            }
+
+            override fun onTaskRemovalStarted(taskInfo: ActivityManager.RunningTaskInfo?) {
+                intercept(arrayOf(taskInfo), onTaskRemovalStartedMethod)
+            }
+
+            override fun onTaskRemoved(taskId: Int) {
+                intercept(arrayOf(taskId), onTaskRemovedMethod)
             }
         }
-        return ByteBuddy()
-            .subclass(ITaskStackListener.Stub::class.java)
-            .method(ElementMatchers.isDeclaredBy(ITaskStackListener::class.java))
-            .intercept(MethodDelegation.to(object {
-                @RuntimeType
-                fun intercept(
-                    @AllArguments allArguments: Array<Any?>,
-                    @Origin method: Method
-                ) {
-                    intercept(allArguments, method)
-                }
-            }))
-            .make()
-            .load(combinedLoader, byteBuddyStrategy)
-            .loaded
-            .getDeclaredConstructor()
-            .newInstance()
     }
 }

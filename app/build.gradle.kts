@@ -36,7 +36,7 @@ android {
     }
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
             isShrinkResources = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
@@ -103,8 +103,6 @@ dependencies {
     //glide
     implementation (libs.glide)
 
-    // byte buddy
-    implementation(libs.byte.buddy.android)
 
     //lifecycle service
     implementation(libs.androidx.lifecycle.service)

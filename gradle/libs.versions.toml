@@ -59,7 +59,6 @@ androidx-constraintlayout = { group = "androidx.constraintlayout", name = "const
 rikka-hidden-stub = { module = "dev.rikka.hidden:stub", version.ref = "rikka-hidden" }
 rikka-hidden-compat = { module = "dev.rikka.hidden:compat", version.ref = "rikka-hidden" }
 androidx-wear = { group = "androidx.wear", name = "wear", version.ref = "wear" }
-byte-buddy-android = { module = "net.bytebuddy:byte-buddy-android", version = "1.17.5" }
 hilt-android = { module = "com.google.dagger:hilt-android", version.ref = "hiltAndroid" }
 hilt-android-compiler = { group = "com.google.dagger", name = "hilt-android-compiler", version.ref = "hiltCompiler" }
 androidx-hilt-compiler = { module = "androidx.hilt:hilt-compiler", version.ref = "hiltCompilerVersion" }
