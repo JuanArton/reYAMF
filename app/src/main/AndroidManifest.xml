@@ -28,10 +28,14 @@
             android:enabled="true"
             android:exported="true" >
         </service>
-<!--        <service-->
-<!--            android:name=".manager.services.Window"-->
-<!--            android:enabled="true"-->
-<!--            android:exported="true" />-->
+        <service
+            android:name=".manager.window.WindowService"
+            android:enabled="true"
+            android:exported="true" >
+            <intent-filter>
+                <action android:name="com.mja.reyamf.ACTION_WINDOW_SERVICE" />
+            </intent-filter>
+        </service>
         <service
             android:name=".manager.applist.AppListWindow"
             android:enabled="true"

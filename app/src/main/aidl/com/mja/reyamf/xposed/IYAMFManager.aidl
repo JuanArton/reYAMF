@@ -5,7 +5,9 @@ import com.mja.reyamf.xposed.IOpenCountListener;
 import com.mja.reyamf.common.model.AppInfo;
 import com.mja.reyamf.xposed.IAppListCallback;
 import com.mja.reyamf.xposed.IAppIconCallback;
-// Declare any non-default types here with import statements
+import com.mja.reyamf.xposed.IWindowClient;
+import android.view.Surface;
+import android.view.MotionEvent;
 
 interface IYAMFManager {
     String getVersionName();
@@ -39,4 +41,20 @@ interface IYAMFManager {
     void getAppIcon(IAppIconCallback callback, in AppInfo appInfo);
 
     void collapseStatusBarPanel();
+
+    void registerWindowClient(IWindowClient client);
+
+    void unregisterWindowClient(IWindowClient client);
+
+    void setWindowSurface(int displayId, in @nullable Surface surface);
+
+    void resizeVirtualDisplay(int displayId, int width, int height, int dpi);
+
+    void injectMotionEvent(int displayId, in MotionEvent event);
+
+    void moveToFullscreen(int displayId);
+
+    void destroyWindow(int displayId);
+
+    void windowMovedToTop(int displayId);
 }

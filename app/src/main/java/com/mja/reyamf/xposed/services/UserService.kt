@@ -19,29 +19,33 @@ object UserService {
     private val uidObserver = object : UidObserverAdapter() {
         override fun onUidActive(uid: Int) {
             if (uid != appUid) return
-            try {
-                val provider = ActivityManagerApis.getContentProviderExternal(
-                    PROVIDER_AUTHORITY,
-                    0,
-                    null,
-                    null
-                )
-                if (provider == null) {
-                    log(TAG, "Failed to get content provider")
-                    return
-                }
-                val extras = Bundle()
-                extras.putBinder("binder", YAMFManager)
-                val attr = AttributionSource.Builder(1000).setPackageName("android").build()
-                val reply = provider.call(attr, PROVIDER_AUTHORITY, "", null, extras)
-                if (reply == null) {
-                    log(TAG, "Failed to send binder to app")
-                    return
-                }
-                log(TAG, "Send binder to app")
-            } catch (e: Throwable) {
-                log(TAG, "Failed to send binder to app", e)
+            sendBinderToApp()
+        }
+    }
+
+    fun sendBinderToApp() {
+        try {
+            val provider = ActivityManagerApis.getContentProviderExternal(
+                PROVIDER_AUTHORITY,
+                0,
+                null,
+                null
+            )
+            if (provider == null) {
+                log(TAG, "Failed to get content provider")
+                return
             }
+            val extras = Bundle()
+            extras.putBinder("binder", YAMFManager)
+            val attr = AttributionSource.Builder(1000).setPackageName("android").build()
+            val reply = provider.call(attr, PROVIDER_AUTHORITY, "", null, extras)
+            if (reply == null) {
+                log(TAG, "Failed to send binder to app")
+                return
+            }
+            log(TAG, "Send binder to app")
+        } catch (e: Throwable) {
+            log(TAG, "Failed to send binder to app", e)
         }
     }
 

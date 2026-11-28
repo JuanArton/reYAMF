@@ -16,6 +16,16 @@ object ITaskStackListenerProxy {
         classLoader: ClassLoader,
         intercept: (Array<Any?>, Method) -> Any?
     ): ITaskStackListener {
+        val combinedLoader = object : ClassLoader(classLoader) {
+            override fun loadClass(name: String, resolve: Boolean): Class<*> {
+                return try {
+                    classLoader.loadClass(name)
+                } catch (e: ClassNotFoundException) {
+                    val moduleLoader = ITaskStackListenerProxy::class.java.classLoader
+                    moduleLoader?.loadClass(name) ?: throw e
+                }
+            }
+        }
         return ByteBuddy()
             .subclass(ITaskStackListener.Stub::class.java)
             .method(ElementMatchers.any())
@@ -29,7 +39,7 @@ object ITaskStackListenerProxy {
                 }
             }))
             .make()
-            .load(classLoader, byteBuddyStrategy)
+            .load(combinedLoader, byteBuddyStrategy)
             .loaded
             .getDeclaredConstructor()
             .newInstance()

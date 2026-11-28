@@ -1,7 +1,9 @@
 package com.mja.reyamf.xposed.services
 
 import android.annotation.SuppressLint
+import android.app.ActivityManager
 import android.app.AndroidAppHelper
+import android.app.ITaskStackListenerProxy
 import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
@@ -14,13 +16,25 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.AdaptiveIconDrawable
 import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
+import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
+import android.os.Binder
+import android.os.Build
+import android.os.Bundle
 import android.os.Process
 import android.os.SystemClock
 import android.util.Log
+import android.view.IRotationWatcher
 import android.view.InputDevice
 import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.Surface
+import android.view.WindowManagerHidden
 import com.github.kyuubiran.ezxhelper.utils.argTypes
 import com.github.kyuubiran.ezxhelper.utils.args
+import com.github.kyuubiran.ezxhelper.utils.getObject
+import com.github.kyuubiran.ezxhelper.utils.getObjectAs
 import com.github.kyuubiran.ezxhelper.utils.invokeMethod
 import com.github.kyuubiran.ezxhelper.utils.invokeMethodAs
 import com.mja.reyamf.BuildConfig
@@ -32,24 +46,38 @@ import com.mja.reyamf.common.runMain
 import com.mja.reyamf.xposed.IAppIconCallback
 import com.mja.reyamf.xposed.IAppListCallback
 import com.mja.reyamf.xposed.IOpenCountListener
+import com.mja.reyamf.xposed.IWindowClient
 import com.mja.reyamf.xposed.IYAMFManager
 import com.mja.reyamf.xposed.hook.HookLauncher
-import com.mja.reyamf.xposed.ui.window.AppWindow
 import com.mja.reyamf.xposed.utils.Instances
 import com.mja.reyamf.xposed.utils.Instances.systemContext
-import com.mja.reyamf.xposed.utils.Instances.systemUiContext
+import com.mja.reyamf.xposed.utils.RunMainThreadQueue
 import com.mja.reyamf.xposed.utils.componentName
-import com.mja.reyamf.xposed.utils.createContext
 import com.mja.reyamf.xposed.utils.getActivityInfoCompat
 import com.mja.reyamf.xposed.utils.getTopRootTask
 import com.mja.reyamf.xposed.utils.log
 import com.mja.reyamf.xposed.utils.registerReceiver
 import com.mja.reyamf.xposed.utils.startAuto
-import com.qauxv.ui.CommonContextWrapper
 import rikka.hidden.compat.ActivityManagerApis
 import java.io.ByteArrayOutputStream
 import java.io.File
+import kotlin.math.floor
+import kotlin.math.pow
+import kotlin.math.sqrt
 
+class VirtualDisplaySession(
+    val displayId: Int,
+    val virtualDisplay: VirtualDisplay,
+    val rotationWatcher: IRotationWatcher.Stub,
+    val taskStackListener: android.app.ITaskStackListener
+) {
+    fun release() {
+        runCatching { Instances.iWindowManager.removeRotationWatcher(rotationWatcher) }
+        runCatching { Instances.activityTaskManager.unregisterTaskStackListener(taskStackListener) }
+        runCatching { virtualDisplay.surface = null }
+        runCatching { virtualDisplay.release() }
+    }
+}
 
 object YAMFManager : IYAMFManager.Stub() {
     private const val TAG = "reYAMFManager"
@@ -59,6 +87,7 @@ object YAMFManager : IYAMFManager.Stub() {
     private const val ACTION_CURRENT_TO_WINDOW = "com.mja.reyamf.action.CURRENT_TO_WINDOW"
     private const val ACTION_OPEN_APP_LIST = "com.mja.reyamf.action.OPEN_APP_LIST"
     const val ACTION_OPEN_IN_YAMF = "com.mja.reyamf.ACTION_OPEN_IN_YAMF"
+    const val ACTION_RESET_ALL_WINDOW = "com.mja.reyamf.ui.window.action.ACTION_RESET_ALL_WINDOW"
 
     const val EXTRA_COMPONENT_NAME = "componentName"
     const val EXTRA_USER_ID = "userId"
@@ -71,12 +100,17 @@ object YAMFManager : IYAMFManager.Stub() {
     const val SOURCE_POPUP = 3
 
     private val windowList = mutableListOf<Int>()
+    private val sessions = mutableMapOf<Int, VirtualDisplaySession>()
+    private val windowClientSet = mutableSetOf<IWindowClient>()
+    private val pendingWindows = mutableMapOf<Int, Bundle>()
+    // StartCmd deferred until the user-space surface is attached (avoids VD mirroring main display)
+    private val pendingStartCmds = mutableMapOf<Int, StartCmd>()
+
     lateinit var config: Config
     val configFile = File("/data/system/reYAMF.json")
     private var openWindowCount = 0
     private val iOpenCountListenerSet = mutableSetOf<IOpenCountListener>()
     lateinit var activityManagerService: Any
-    private val listeners = mutableListOf<TopDisplayId>()
     var currentDisplayId = 0
 
     @SuppressLint("UnspecifiedRegisterReceiverFlag")
@@ -117,7 +151,10 @@ object YAMFManager : IYAMFManager.Stub() {
 
     private fun addWindow(id: Int) {
         windowList.add(0, id)
+        currentDisplayId = id
         openWindowCount++
+        notifyTopDisplayChanged(id)
+
         val toRemove = mutableSetOf<IOpenCountListener>()
         iOpenCountListenerSet.forEach {
             runCatching {
@@ -131,6 +168,8 @@ object YAMFManager : IYAMFManager.Stub() {
 
     fun removeWindow(id: Int) {
         windowList.remove(id)
+        currentDisplayId = if (windowList.isNotEmpty()) windowList[0] else 0
+        notifyTopDisplayChanged(currentDisplayId)
     }
 
     fun isTop(id: Int) = if (windowList.isNotEmpty()) windowList[0] == id else true
@@ -138,16 +177,241 @@ object YAMFManager : IYAMFManager.Stub() {
     fun moveToTop(id: Int) {
         windowList.remove(id)
         windowList.add(0, id)
+        currentDisplayId = id
+        notifyTopDisplayChanged(id)
+    }
+
+    fun ensureWindowService() {
+        val intent = Intent().setComponent(
+            ComponentName("com.mja.reyamf", "com.mja.reyamf.manager.window.WindowService")
+        )
+        try {
+            systemContext.startService(intent)
+        } catch (e: Throwable) {
+            log(TAG, "Failed to start WindowService", e)
+        }
+    }
+
+    private fun calculateScreenInches(width: Int, height: Int): Float {
+        val dm = systemContext.resources.displayMetrics
+        val x = (width.toFloat() / dm.xdpi).pow(2)
+        val y = (height.toFloat() / dm.ydpi).pow(2)
+        return sqrt(x + y)
+    }
+
+    private fun calculateDpi(width: Int, height: Int, screenSizeInInches: Float): Int {
+        val widthSqr = width.toFloat().pow(2)
+        val heightSqr = height.toFloat().pow(2)
+        val diagonalPixels = sqrt(widthSqr + heightSqr)
+        return floor(diagonalPixels / screenSizeInInches).toInt()
+    }
+
+    private fun dispatchWindowCreated(displayId: Int, bundle: Bundle) {
+        if (windowClientSet.isEmpty()) {
+            pendingWindows[displayId] = bundle
+            ensureWindowService()
+            UserService.sendBinderToApp()
+        } else {
+            val toRemove = mutableSetOf<IWindowClient>()
+            windowClientSet.forEach { client ->
+                runCatching {
+                    client.onWindowCreated(displayId, bundle)
+                }.onFailure {
+                    toRemove.add(client)
+                }
+            }
+            windowClientSet.removeAll(toRemove)
+            if (windowClientSet.isEmpty()) {
+                pendingWindows[displayId] = bundle
+                ensureWindowService()
+                UserService.sendBinderToApp()
+            }
+        }
+    }
+
+    fun notifyTopDisplayChanged(topDisplayId: Int) {
+        val toRemove = mutableSetOf<IWindowClient>()
+        windowClientSet.forEach { client ->
+            runCatching {
+                client.onTopDisplayChanged(topDisplayId)
+            }.onFailure {
+                toRemove.add(client)
+            }
+        }
+        windowClientSet.removeAll(toRemove)
+    }
+
+    fun notifyRotationChanged(displayId: Int, rotation: Int) {
+        val toRemove = mutableSetOf<IWindowClient>()
+        windowClientSet.forEach { client ->
+            runCatching {
+                client.onRotationChanged(displayId, rotation)
+            }.onFailure {
+                toRemove.add(client)
+            }
+        }
+        windowClientSet.removeAll(toRemove)
+    }
+
+    fun notifyTaskRemoved(displayId: Int) {
+        runMain {
+            val toRemove = mutableSetOf<IWindowClient>()
+            windowClientSet.forEach { client ->
+                runCatching {
+                    client.onTaskRemoved(displayId)
+                }.onFailure {
+                    toRemove.add(client)
+                }
+            }
+            windowClientSet.removeAll(toRemove)
+            sessions.remove(displayId)?.release()
+            removeWindow(displayId)
+        }
+    }
+
+    fun notifyTaskUpdated(displayId: Int, taskInfo: ActivityManager.RunningTaskInfo) {
+        RunMainThreadQueue.add {
+            var backgroundColor = 0
+            var statusBarColor = 0
+            var navigationBarColor = 0
+            var iconBitmap: Bitmap? = null
+            var packageName: String? = null
+
+            if (Build.VERSION.SDK_INT < 35) {
+                val topActivity = taskInfo.topActivity
+                val taskDescription = Instances.activityTaskManager.getTaskDescription(taskInfo.taskId)
+                if (taskDescription != null) {
+                    backgroundColor = taskDescription.backgroundColor
+                    statusBarColor = taskDescription.backgroundColor
+                    navigationBarColor = taskDescription.backgroundColor
+                    iconBitmap = runCatching { taskDescription.icon }.getOrNull()
+                }
+                if (topActivity != null) {
+                    packageName = topActivity.packageName
+                    if (iconBitmap == null) {
+                        runCatching {
+                            val activityInfo = (Instances.iPackageManager as IPackageManagerHidden)
+                                .getActivityInfoCompat(topActivity, 0, taskInfo.getObjectAs("userId"))
+                            val drawable = activityInfo.loadIcon(Instances.packageManager)
+                            iconBitmap = drawableToBitmap(drawable)
+                        }
+                    }
+                }
+            } else {
+                val activityManager = systemContext.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+                val runningTasks = activityManager.getRunningTasks(5)
+                for (task in runningTasks) {
+                    if (task.taskId == taskInfo.taskId) {
+                        packageName = task.baseActivity?.packageName
+                        task.taskDescription?.let { td ->
+                            backgroundColor = td.backgroundColor
+                            statusBarColor = td.backgroundColor
+                            navigationBarColor = td.backgroundColor
+                        }
+                    }
+                }
+            }
+
+            val bundle = Bundle().apply {
+                putInt("taskId", taskInfo.taskId)
+                putString("packageName", packageName)
+                putParcelable("icon", iconBitmap)
+                putInt("backgroundColor", backgroundColor)
+                putInt("statusBarColor", statusBarColor)
+                putInt("navigationBarColor", navigationBarColor)
+            }
+
+            val toRemove = mutableSetOf<IWindowClient>()
+            windowClientSet.forEach { client ->
+                runCatching {
+                    client.onTaskUpdated(displayId, bundle)
+                }.onFailure {
+                    toRemove.add(client)
+                }
+            }
+            windowClientSet.removeAll(toRemove)
+        }
     }
 
     fun createWindow(startCmd: StartCmd?) {
         Instances.iStatusBarService.collapsePanels()
-        AppWindow(
-            CommonContextWrapper.createAppCompatContext(systemUiContext.createContext()),
-            config.flags
-        ) { displayId ->
+        runMain {
+            val width = config.defaultWindowWidth
+            val height = config.defaultWindowHeight
+            val screenInches = calculateScreenInches(width, height)
+            val newDpi = calculateDpi(width, height, screenInches) - config.reduceDPI
+
+            val virtualDisplay = Instances.displayManager.createVirtualDisplay(
+                "yamf${System.currentTimeMillis()}",
+                width,
+                height,
+                newDpi,
+                null,
+                config.flags or DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY
+            )
+            val displayId = virtualDisplay.display.displayId
+            (Instances.windowManager as WindowManagerHidden).setDisplayImePolicy(
+                displayId,
+                if (config.showImeInWindow) WindowManagerHidden.DISPLAY_IME_POLICY_LOCAL
+                else WindowManagerHidden.DISPLAY_IME_POLICY_FALLBACK_DISPLAY
+            )
+
+            val rotationWatcher = object : IRotationWatcher.Stub() {
+                override fun onRotationChanged(rotation: Int) {
+                    runMain {
+                        notifyRotationChanged(displayId, rotation)
+                    }
+                }
+            }
+
+            fun watchRotation() {
+                runCatching {
+                    Instances.iWindowManager.watchRotation(rotationWatcher, displayId)
+                }.onFailure {
+                    watchRotation()
+                }
+            }
+            watchRotation()
+
+            val taskStackListener = ITaskStackListenerProxy.newInstance(Instances.systemUiContext.classLoader) { args, method ->
+                when (method.name) {
+                    "onTaskMovedToFront" -> {
+                        val taskInfo = args[0] as ActivityManager.RunningTaskInfo
+                        if (taskInfo.getObject("displayId") == displayId) {
+                            notifyTaskUpdated(displayId, taskInfo)
+                        }
+                    }
+                    "onTaskDescriptionChanged" -> {
+                        val taskInfo = args[0] as ActivityManager.RunningTaskInfo
+                        if (taskInfo.getObject("displayId") == displayId && taskInfo.isVisible) {
+                            notifyTaskUpdated(displayId, taskInfo)
+                        }
+                    }
+                    "onTaskRemovalStarted" -> {
+                        val taskInfo = args.getOrNull(0) as? ActivityManager.RunningTaskInfo
+                        if (taskInfo == null || taskInfo.getObject("displayId") == displayId) {
+                            notifyTaskRemoved(displayId)
+                        }
+                    }
+                }
+            }
+            Instances.activityTaskManager.registerTaskStackListener(taskStackListener)
+
+            val session = VirtualDisplaySession(displayId, virtualDisplay, rotationWatcher, taskStackListener)
+            sessions[displayId] = session
             addWindow(displayId)
-            startCmd?.startAuto(displayId)
+            // Don't start the app yet — wait until the user-space surface is attached
+            // (a VirtualDisplay with no surface and without OWN_CONTENT_ONLY mirrors the main
+            // display, which causes the "duplicated screen" and duplicate-touch launcher crash)
+            startCmd?.let { pendingStartCmds[displayId] = it }
+
+            val bundle = Bundle().apply {
+                putString("configJson", gson.toJson(config))
+                putInt("width", width)
+                putInt("height", height)
+                putInt("dpi", newDpi)
+            }
+            dispatchWindowCreated(displayId, bundle)
         }
     }
 
@@ -211,7 +475,16 @@ object YAMFManager : IYAMFManager.Stub() {
     override fun resetAllWindow() {
         runMain {
             Instances.iStatusBarService.collapsePanels()
-            systemContext.sendBroadcast(Intent(AppWindow.ACTION_RESET_ALL_WINDOW))
+            val toRemove = mutableSetOf<IWindowClient>()
+            windowClientSet.forEach { client ->
+                runCatching {
+                    client.onResetAllWindow()
+                }.onFailure {
+                    toRemove.add(client)
+                }
+            }
+            windowClientSet.removeAll(toRemove)
+            systemContext.sendBroadcast(Intent(ACTION_RESET_ALL_WINDOW))
         }
     }
 
@@ -271,32 +544,33 @@ object YAMFManager : IYAMFManager.Stub() {
         }
     }
 
-    //Might be useful in the future
+    private fun drawableToBitmap(drawable: Drawable): Bitmap? {
+        return when (drawable) {
+            is BitmapDrawable -> drawable.bitmap
+            is AdaptiveIconDrawable -> {
+                val size = 108
+                val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(bitmap)
+                drawable.setBounds(0, 0, canvas.width, canvas.height)
+                drawable.draw(canvas)
+                bitmap
+            }
+            else -> {
+                val width = drawable.intrinsicWidth.takeIf { it > 0 } ?: 1
+                val height = drawable.intrinsicHeight.takeIf { it > 0 } ?: 1
+                val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(bitmap)
+                drawable.setBounds(0, 0, canvas.width, canvas.height)
+                drawable.draw(canvas)
+                bitmap
+            }
+        }
+    }
+
     override fun getAppIcon(callback: IAppIconCallback, appInfo: AppInfo) {
         runMain {
             val drawable = appInfo.activityInfo.loadIcon(Instances.packageManager)
-
-            val bitmap = when (drawable) {
-                is BitmapDrawable -> drawable.bitmap
-                is AdaptiveIconDrawable -> {
-                    val size = 108
-                    val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-                    val canvas = Canvas(bitmap)
-                    drawable.setBounds(0, 0, canvas.width, canvas.height)
-                    drawable.draw(canvas)
-                    bitmap
-                }
-                else -> {
-                    val width = drawable.intrinsicWidth.takeIf { it > 0 } ?: 1
-                    val height = drawable.intrinsicHeight.takeIf { it > 0 } ?: 1
-                    val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-                    val canvas = Canvas(bitmap)
-                    drawable.setBounds(0, 0, canvas.width, canvas.height)
-                    drawable.draw(canvas)
-                    bitmap
-                }
-            }
-
+            val bitmap = drawableToBitmap(drawable) ?: Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
             val stream = ByteArrayOutputStream()
             bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream)
             val byteArray = stream.toByteArray()
@@ -310,6 +584,97 @@ object YAMFManager : IYAMFManager.Stub() {
         }
     }
 
+    override fun registerWindowClient(client: IWindowClient) {
+        runMain {
+            windowClientSet.add(client)
+            client.asBinder().linkToDeath({
+                runMain { windowClientSet.remove(client) }
+            }, 0)
+
+            if (pendingWindows.isNotEmpty()) {
+                val iterator = pendingWindows.iterator()
+                while (iterator.hasNext()) {
+                    val entry = iterator.next()
+                    runCatching {
+                        client.onWindowCreated(entry.key, entry.value)
+                        iterator.remove()
+                    }
+                }
+            }
+            if (currentDisplayId != 0) {
+                runCatching { client.onTopDisplayChanged(currentDisplayId) }
+            }
+        }
+    }
+
+    override fun unregisterWindowClient(client: IWindowClient?) {
+        runMain {
+            client?.let { windowClientSet.remove(it) }
+        }
+    }
+
+    override fun setWindowSurface(displayId: Int, surface: Surface?) {
+        runMain {
+            sessions[displayId]?.let { session ->
+                session.virtualDisplay.surface = surface
+            }
+            // Now that the surface is attached, it is safe to start/move the app onto the
+            // VirtualDisplay.  Doing this earlier would leave the VD surface-less which causes it
+            // to mirror Display 0 — producing the "duplicated screen" and duplicate-touch crashes.
+            if (surface != null) {
+                pendingStartCmds.remove(displayId)?.startAuto(displayId)
+            }
+        }
+    }
+
+    override fun resizeVirtualDisplay(displayId: Int, width: Int, height: Int, dpi: Int) {
+        runMain {
+            sessions[displayId]?.let { session ->
+                session.virtualDisplay.resize(width, height, dpi)
+            }
+        }
+    }
+
+    override fun injectMotionEvent(displayId: Int, event: MotionEvent) {
+        if (displayId <= 0) return
+        val token = Binder.clearCallingIdentity()
+        try {
+            val newEvent = MotionEvent.obtain(event)
+            newEvent.invokeMethod("setDisplayId", args(displayId), argTypes(Integer.TYPE))
+            Instances.inputManager.injectInputEvent(newEvent, 0)
+            newEvent.recycle()
+        } finally {
+            Binder.restoreCallingIdentity(token)
+        }
+    }
+
+    override fun moveToFullscreen(displayId: Int) {
+        val token = Binder.clearCallingIdentity()
+        try {
+            runMain {
+                getTopRootTask(displayId)?.let { task ->
+                    Instances.activityTaskManager.moveRootTaskToDisplay(task.taskId, 0)
+                }
+            }
+        } finally {
+            Binder.restoreCallingIdentity(token)
+        }
+    }
+
+    override fun destroyWindow(displayId: Int) {
+        runMain {
+            pendingStartCmds.remove(displayId)
+            sessions.remove(displayId)?.release()
+            removeWindow(displayId)
+        }
+    }
+
+    override fun windowMovedToTop(displayId: Int) {
+        runMain {
+            moveToTop(displayId)
+        }
+    }
+
     private val OpenInYAMFBroadcastReceiver: BroadcastReceiver.(Context, Intent) -> Unit =
         { _: Context, intent: Intent ->
             val taskId = intent.getIntExtra(EXTRA_TASK_ID, 0)
@@ -319,7 +684,6 @@ object YAMFManager : IYAMFManager.Stub() {
             val source = intent.getIntExtra(EXTRA_SOURCE, SOURCE_UNSPECIFIED)
             createWindow(StartCmd(componentName, userId, taskId))
 
-            // TODO: better way to close recents
             if (source == SOURCE_RECENT && config.recentBackHome) {
                 val down = KeyEvent(
                     SystemClock.uptimeMillis(),
