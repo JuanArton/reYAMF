@@ -86,12 +86,11 @@ fun AppListScreen(
 
     val context = LocalContext.current
     val pm = context.packageManager
-    val filteredApps = remember(apps, searchQuery, selectedUserId) {
-        val userFiltered = if (users.isNotEmpty()) {
-            apps.filter { it.userId == selectedUserId }
-        } else {
-            apps
-        }
+    // SnapshotStateList equals itself, so remember(apps) never sees new items.
+    // Size changes as each user chunk arrives; always keep the open tab's user.
+    val appCount = apps.size
+    val filteredApps = remember(appCount, searchQuery, selectedUserId) {
+        val userFiltered = apps.filter { it.userId == selectedUserId }
         val query = searchQuery.trim().lowercase()
         if (query.isEmpty()) {
             userFiltered

@@ -23,6 +23,7 @@ import android.os.Binder
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
+import android.os.Parcel
 import android.os.Process
 import android.os.SystemClock
 import android.util.Log
@@ -625,24 +626,28 @@ object YAMFManager : IYAMFManager.Stub() {
                     users[it.id] = it.name
                 }
 
-            users.forEach { usr ->
+            users.forEach { (userId, userName) ->
                 apps = (Instances.packageManager as PackageManagerHidden).queryIntentActivitiesAsUser(
                     Intent(Intent.ACTION_MAIN).apply {
                         addCategory(Intent.CATEGORY_LAUNCHER)
-                    }, 0, usr.key
-                ).map {
-                    (Instances.iPackageManager as IPackageManagerHidden).getActivityInfoCompat(
-                        ComponentName(it.activityInfo.packageName, it.activityInfo.name),
-                        0, usr.key
+                    }, 0, userId
+                ).map { resolveInfo ->
+                    // PackageManager reuses one ActivityInfo per component and rewrites it
+                    // for the next user. Snapshot now so user 0 does not later look like user 10.
+                    snapshotActivityInfo(
+                        (Instances.iPackageManager as IPackageManagerHidden).getActivityInfoCompat(
+                            ComponentName(
+                                resolveInfo.activityInfo.packageName,
+                                resolveInfo.activityInfo.name
+                            ),
+                            0,
+                            userId
+                        )
                     )
                 }
 
                 apps.forEach { activityInfo ->
-                    showApps.add(
-                        AppInfo(
-                            activityInfo, usr.key, usr.value
-                        )
-                    )
+                    showApps.add(AppInfo(activityInfo, userId, userName))
                 }
             }
 
@@ -651,6 +656,17 @@ object YAMFManager : IYAMFManager.Stub() {
             }
 
             callback.onAppListFinished()
+        }
+    }
+
+    private fun snapshotActivityInfo(activityInfo: ActivityInfo): ActivityInfo {
+        val parcel = Parcel.obtain()
+        return try {
+            activityInfo.writeToParcel(parcel, 0)
+            parcel.setDataPosition(0)
+            ActivityInfo.CREATOR.createFromParcel(parcel)
+        } finally {
+            parcel.recycle()
         }
     }
 

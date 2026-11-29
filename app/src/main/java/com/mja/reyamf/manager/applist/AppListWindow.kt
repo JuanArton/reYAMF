@@ -84,12 +84,13 @@ class AppListWindow : LifecycleService() {
                         selectedUserId = selectedUserId,
                         onUserSelected = { selectedUserId = it },
                         onAppClick = { appInfo ->
-                            YAMFManagerProxy.createWindowUserspace(appInfo)
+                            YAMFManagerProxy.createWindowUserspace(forSelectedUser(appInfo))
                             close()
                         },
                         onAppLongClick = { appInfo ->
+                            val pinned = forSelectedUser(appInfo)
                             lifecycleScope.launch(Dispatchers.IO) {
-                                iReyamfRepository.insertAppInfo(appInfo)
+                                iReyamfRepository.insertAppInfo(pinned)
                             }
                             vibratePhone(this@AppListWindow)
                             Toast.makeText(
@@ -108,6 +109,16 @@ class AppListWindow : LifecycleService() {
 
         windowManager.addView(composeView, params)
         loadApps()
+    }
+
+    /**
+     * Same launcher component exists on user 0 and the cloned user. Save and open
+     * whichever user tab is open, not whichever [AppInfo] the grid cell still holds.
+     */
+    private fun forSelectedUser(appInfo: AppInfo): AppInfo {
+        if (users.isEmpty()) return appInfo
+        val userName = users.firstOrNull { it.first == selectedUserId }?.second ?: appInfo.userName
+        return appInfo.copy(userId = selectedUserId, userName = userName)
     }
 
     private fun loadApps() {

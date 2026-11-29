@@ -22,6 +22,7 @@ class DatabaseModule {
             ReyamfDatabase::class.java,
             "reyamf.db"
         )
+            .addMigrations(ReyamfDatabase.MIGRATION_4_5)
             .fallbackToDestructiveMigration(false)
             .build()
     }

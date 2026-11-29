@@ -153,7 +153,8 @@ class SidebarMenuService : LifecycleService() {
                     lifecycleScope.launch(Dispatchers.Main) {
                         val commonApps = savedApps.filter { app1 ->
                             receivedApps.any { app2 ->
-                                app1.activityInfo.componentName == app2.activityInfo.componentName
+                                app1.userId == app2.userId &&
+                                    app1.activityInfo.componentName == app2.activityInfo.componentName
                             }
                         }
                         sidebarApps.clear()
