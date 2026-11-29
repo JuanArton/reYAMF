@@ -65,6 +65,8 @@ import com.mja.reyamf.common.model.AppInfo
 import com.mja.reyamf.xposed.utils.componentName
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.text.Collator
+import java.util.Locale
 
 @Composable
 fun AppListScreen(
@@ -90,16 +92,22 @@ fun AppListScreen(
     // Size changes as each user chunk arrives; always keep the open tab's user.
     val appCount = apps.size
     val filteredApps = remember(appCount, searchQuery, selectedUserId) {
-        val userFiltered = apps.filter { it.userId == selectedUserId }
-        val query = searchQuery.trim().lowercase()
-        if (query.isEmpty()) {
-            userFiltered
+        val collator = Collator.getInstance(Locale.getDefault()).apply {
+            strength = Collator.PRIMARY
+        }
+        val labeled = apps
+            .filter { it.userId == selectedUserId }
+            .map { it to it.activityInfo.loadLabel(pm).toString() }
+        val query = searchQuery.trim()
+        val matched = if (query.isEmpty()) {
+            labeled
         } else {
-            userFiltered.filter {
-                it.activityInfo.loadLabel(pm).toString().lowercase().contains(query) ||
-                        it.activityInfo.packageName.lowercase().contains(query)
+            labeled.filter { (app, label) ->
+                label.contains(query, ignoreCase = true) ||
+                    app.activityInfo.packageName.contains(query, ignoreCase = true)
             }
         }
+        matched.sortedWith(compareBy(collator) { it.second }).map { it.first }
     }
 
     Box(
