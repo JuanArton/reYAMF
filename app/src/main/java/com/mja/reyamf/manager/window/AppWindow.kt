@@ -33,6 +33,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.Recomposer
+import androidx.compose.ui.platform.AndroidUiDispatcher
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.unit.Dp
@@ -114,7 +116,6 @@ class AppWindow(
     private var isResize: Boolean = true
     private var params = WindowManager.LayoutParams()
     private var paramsBg = WindowManager.LayoutParams()
-    private var superClickJob: Job? = null
     private var lastClickTime = 0L
     private val DOUBLE_CLICK_TIME_DELTA: Long = 300
     private var isDestroyed = false
@@ -125,6 +126,11 @@ class AppWindow(
     private var windowSurface: Surface? = null
     private var savedSurfaceTexture: SurfaceTexture? = null
     private var lifecycleOwner: OverlayLifecycleOwner? = null
+    // Its own Recomposer so the composition survives the window being detached and
+    // re-attached when the window is brought to front (see [bringViewsToFront]).
+    private var windowRecomposer: Recomposer? = null
+    private var recomposeJob: Job? = null
+    private var reorderScheduled = false
 
     // Off-main-thread touch injection.
     private val injectionChannel = Channel<MotionEvent>(Channel.UNLIMITED)
@@ -245,8 +251,21 @@ class AppWindow(
 
         val owner = OverlayLifecycleOwner()
         lifecycleOwner = owner
+        // Give the ComposeView its own Recomposer. The default per-window Recomposer is
+        // cancelled as soon as the root view is detached from the window, and
+        // bringViewsToFront() detaches/re-attaches this window to reorder it. Without an
+        // external Recomposer the composition stays bound to a cancelled one, so it renders
+        // the last frame forever: pointer handlers keep firing but nothing ever recomposes,
+        // which is why the three-dot menu (and every other state change) silently stops
+        // working once a second window exists and the window was brought to front.
+        val recomposer = Recomposer(AndroidUiDispatcher.Main)
+        windowRecomposer = recomposer
+        recomposeJob = CoroutineScope(AndroidUiDispatcher.Main).launch {
+            recomposer.runRecomposeAndApplyChanges()
+        }
         composeView = ComposeView(themedContext).apply {
             owner.attachTo(this)
+            setParentCompositionContext(recomposer)
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnLifecycleDestroyed(owner))
             setContent {
                 ReyamfTheme {
@@ -320,8 +339,8 @@ class AppWindow(
                             }
                             YAMFManagerProxy.resizeVirtualDisplay(displayId, wPx, hPx, targetDpi)
                         },
-                        onSuperTouch = { event ->
-                            handleSuperBarTouch(event)
+                        onSuperTouch = { event, inMenuZone ->
+                            handleSuperBarTouch(event, inMenuZone)
                             moveToTopIfNeed(event)
                             true
                         }
@@ -341,22 +360,34 @@ class AppWindow(
         }
     }
 
-    private fun handleSuperClick() {
+    /**
+     * Plain tap on the three-dot button. A single tap opens the window menu; a double tap
+     * closes the window. Taps on the rest of the bar never reach this.
+     */
+    private fun handleMenuTap() {
         val clickTime = System.currentTimeMillis()
         if (clickTime - lastClickTime < DOUBLE_CLICK_TIME_DELTA) {
-            superClickJob?.cancel()
-            superClickJob = null
+            lastClickTime = 0L
+            performClose()
+        } else if (!isSuperShown) {
+            lastClickTime = clickTime
+            showSuperLayout()
+        } else {
+            lastClickTime = clickTime
+        }
+    }
+
+    /**
+     * Plain tap on the expanded window bar, outside the three-dot button. The bar is a
+     * drag handle: a single tap does nothing, a double tap closes the window.
+     */
+    private fun handleBarTap() {
+        val clickTime = System.currentTimeMillis()
+        if (clickTime - lastClickTime < DOUBLE_CLICK_TIME_DELTA) {
             lastClickTime = 0L
             performClose()
         } else {
             lastClickTime = clickTime
-            superClickJob?.cancel()
-            superClickJob = CoroutineScope(Dispatchers.Main).launch {
-                delay(DOUBLE_CLICK_TIME_DELTA)
-                if (!isDestroyed && !isSuperShown) {
-                    showSuperLayout()
-                }
-            }
         }
     }
 
@@ -427,8 +458,6 @@ class AppWindow(
     private fun performClose() {
         sizeAnimationJob?.cancel()
         sizeAnimationJob = null
-        superClickJob?.cancel()
-        superClickJob = null
         if (config.animationSpeed <= 0f) {
             onDestroy()
         } else {
@@ -447,8 +476,6 @@ class AppWindow(
 
         sizeAnimationJob?.cancel()
         sizeAnimationJob = null
-        superClickJob?.cancel()
-        superClickJob = null
         xAnimation?.cancel()
         yAnimation?.cancel()
         velocityTracker?.recycle()
@@ -463,6 +490,10 @@ class AppWindow(
         YAMFManagerProxy.destroyWindow(displayId)
         lifecycleOwner?.destroy()
         lifecycleOwner = null
+        recomposeJob?.cancel()
+        recomposeJob = null
+        windowRecomposer?.cancel()
+        windowRecomposer = null
         windowSurface?.release()
         windowSurface = null
         savedSurfaceTexture?.release()
@@ -504,6 +535,15 @@ class AppWindow(
         YAMFManagerProxy.resizeVirtualDisplay(displayId, width, height, targetDpi)
     }
 
+    private fun scheduleBringViewsToFront() {
+        if (reorderScheduled || isDestroyed) return
+        reorderScheduled = true
+        composeView.post {
+            reorderScheduled = false
+            if (!isDestroyed) bringViewsToFront()
+        }
+    }
+
     private fun bringViewsToFront() {
         if (isDestroyed) return
         runCatching {
@@ -531,7 +571,10 @@ class AppWindow(
 
     private fun moveToTop() {
         isTop = true
-        bringViewsToFront()
+        // Never reorder synchronously: this runs from the bar/surface touch listeners on
+        // ACTION_UP, i.e. in the middle of the ComposeView's own touch dispatch. Detaching
+        // the window there corrupts the in-flight pointer stream.
+        scheduleBringViewsToFront()
         YAMFManagerProxy.windowMovedToTop(displayId)
     }
 
@@ -564,7 +607,9 @@ class AppWindow(
         val wasTop = isTop
         isTop = (topDisplayId == displayId)
         if (!wasTop && isTop) {
-            bringViewsToFront()
+            // Deferred for the same reason as moveToTop(): reordering detaches the window,
+            // which must not happen while a touch gesture is still being dispatched.
+            scheduleBringViewsToFront()
         }
         if (isMini || isCollapsed || !isTop) {
             leftBackGesture.visibility = View.GONE
@@ -657,7 +702,7 @@ class AppWindow(
     inner class SurfaceOnTouchListener : View.OnTouchListener {
         override fun onTouch(v: View, event: MotionEvent): Boolean {
             if (isMini) {
-                handleSuperBarTouch(event)
+                handleSuperBarTouch(event, inMenuZone = false)
                 moveToTopIfNeed(event)
                 return true
             }
@@ -702,12 +747,14 @@ class AppWindow(
     private var downRawX = 0f
     private var downRawY = 0f
     private var isDraggingBar = false
+    /** True when this gesture started on the three-dot button, not the rest of the bar. */
+    private var menuGesture = false
     private var xAnimation: FlingAnimation? = null
     private var yAnimation: FlingAnimation? = null
     private var velocityTracker: VelocityTracker? = null
 
-    /** Handles tap (super menu / double-tap close / uncollapse) and drag+fling on the window bar. */
-    private fun handleSuperBarTouch(event: MotionEvent) {
+    /** Handles tap (uncollapse / double-tap close) and drag+fling on the window bar. */
+    private fun handleSuperBarTouch(event: MotionEvent, inMenuZone: Boolean) {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 xAnimation?.cancel()
@@ -717,6 +764,7 @@ class AppWindow(
                 downRawX = event.rawX
                 downRawY = event.rawY
                 isDraggingBar = false
+                menuGesture = inMenuZone
                 velocityTracker?.recycle()
                 velocityTracker = VelocityTracker.obtain()?.apply {
                     addScreenEvent(event)
@@ -746,21 +794,25 @@ class AppWindow(
                         startFling(tracker.xVelocity, tracker.yVelocity)
                     }
                 } else {
-                    if (isCollapsed) {
-                        isCollapsed = false
-                        leftBackGesture.visibility = View.VISIBLE
-                        rightBackGesture.visibility = View.VISIBLE
-                        updateWindowLayoutSize()
-                    } else if (isMini) {
-                        restoreMini()
-                    } else {
-                        handleSuperClick()
+                    when {
+                        isCollapsed -> {
+                            isCollapsed = false
+                            leftBackGesture.visibility = View.VISIBLE
+                            rightBackGesture.visibility = View.VISIBLE
+                            updateWindowLayoutSize()
+                        }
+                        isMini -> restoreMini()
+                        // Latched from ACTION_DOWN so a drag that slides off the dots
+                        // still drags, and a tap beside the dots never opens the menu.
+                        menuGesture -> handleMenuTap()
+                        else -> handleBarTap()
                     }
                 }
                 tracker?.recycle()
             }
             MotionEvent.ACTION_CANCEL -> {
                 isDraggingBar = false
+                menuGesture = false
                 velocityTracker?.recycle()
                 velocityTracker = null
             }

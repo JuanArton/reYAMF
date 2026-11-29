@@ -61,6 +61,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.pointerInteropFilter
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -93,7 +94,9 @@ fun AppWindowScreen(
     onResizeStart: () -> Unit = {},
     onResizeDelta: (Float, Float) -> Unit,
     onResizeEnd: () -> Unit,
-    onSuperTouch: (MotionEvent) -> Boolean
+    // Second value is true when the event is inside the three-dot button.
+    // Only that button opens the window menu; the rest of the bar is a drag handle.
+    onSuperTouch: (MotionEvent, Boolean) -> Boolean
 ) {
     var isOpening by remember { mutableStateOf(true) }
     var isResizing by remember { mutableStateOf(false) }
@@ -130,6 +133,18 @@ fun AppWindowScreen(
         animationSpec = if (isResizing) snap() else tween(220, easing = FastOutSlowInEasing),
         label = "windowHeight"
     )
+    val density = LocalDensity.current
+    // Matches the icon's touch target: centered 48dp along the bar, not the whole strip.
+    val menuHitRadiusPx = with(density) { 24.dp.toPx() }
+    fun MotionEvent.hitsMenuButton(portrait: Boolean): Boolean {
+        return if (portrait) {
+            val center = with(density) { currentWidth.toPx() } / 2f
+            x in (center - menuHitRadiusPx)..(center + menuHitRadiusPx)
+        } else {
+            val center = with(density) { currentHeight.toPx() } / 2f
+            y in (center - menuHitRadiusPx)..(center + menuHitRadiusPx)
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -158,7 +173,7 @@ fun AppWindowScreen(
                         .size(42.dp)
                         .clip(RoundedCornerShape(cornerRadiusDp))
                         .background(MaterialTheme.colorScheme.surface)
-                        .pointerInteropFilter { event -> onSuperTouch(event) }
+                        .pointerInteropFilter { event -> onSuperTouch(event, false) }
                         .padding(3.dp),
                     contentAlignment = Alignment.Center
                 ) {
@@ -192,7 +207,7 @@ fun AppWindowScreen(
                             .padding(2.dp)
                             // Mini window: entire surface is a drag/tap handle
                             .then(
-                                if (isMini) Modifier.pointerInteropFilter { event -> onSuperTouch(event) }
+                                if (isMini) Modifier.pointerInteropFilter { event -> onSuperTouch(event, false) }
                                 else Modifier
                             )
                     ) {
@@ -221,7 +236,9 @@ fun AppWindowScreen(
                                     onClose = onClose
                                 )
 
-                                // Bottom bar with three-dot drag handle (normal mode only)
+                                // Bottom bar (normal mode only). One hit target: a tap opens the
+                                // menu only inside the centered dots; the rest of the strip
+                                // is the drag handle (double-tap closes).
                                 if (!isMini) {
                                     Box(
                                         modifier = Modifier
@@ -229,7 +246,7 @@ fun AppWindowScreen(
                                             .height(25.dp)
                                             .background(MaterialTheme.colorScheme.surface)
                                             .pointerInteropFilter { event ->
-                                                onSuperTouch(event)
+                                                onSuperTouch(event, event.hitsMenuButton(portrait = true))
                                             },
                                         contentAlignment = Alignment.Center
                                     ) {
@@ -262,7 +279,8 @@ fun AppWindowScreen(
                                     onClose = onClose
                                 )
 
-                                // Side bar with three-dot drag handle (normal mode only)
+                                // Side bar (normal mode only). Same rule as the portrait bar:
+                                // only the centered dots open the menu.
                                 if (!isMini) {
                                     Box(
                                         modifier = Modifier
@@ -270,7 +288,7 @@ fun AppWindowScreen(
                                             .height(currentHeight)
                                             .background(MaterialTheme.colorScheme.surface)
                                             .pointerInteropFilter { event ->
-                                                onSuperTouch(event)
+                                                onSuperTouch(event, event.hitsMenuButton(portrait = false))
                                             },
                                         contentAlignment = Alignment.Center
                                     ) {
