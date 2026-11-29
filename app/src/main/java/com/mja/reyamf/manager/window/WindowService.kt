@@ -22,7 +22,7 @@ class WindowService : LifecycleService() {
     private var isServiceDestroyed = false
 
     private val serviceConnectedListener: () -> Unit = {
-        if (!isRegistered && !isServiceDestroyed) {
+        if (!isRegistered && !isServiceDestroyed && YAMFManagerProxy.asBinder() != null) {
             runCatching {
                 YAMFManagerProxy.registerWindowClient(windowClient)
                 isRegistered = true
@@ -48,9 +48,6 @@ class WindowService : LifecycleService() {
                     onDestroyCallback = { id ->
                         activeWindows.remove(id)
                         Log.d(TAG, "Window $id removed. Remaining: ${activeWindows.size}")
-                        if (activeWindows.isEmpty()) {
-                            stopSelf()
-                        }
                     }
                 )
                 activeWindows[displayId] = appWindow
@@ -64,6 +61,7 @@ class WindowService : LifecycleService() {
         }
 
         override fun onTaskRemoved(displayId: Int) {
+            Log.d(TAG, "onTaskRemoved: displayId=$displayId")
             lifecycleScope.launch(Dispatchers.Main) {
                 activeWindows[displayId]?.onDestroy()
             }
@@ -90,6 +88,7 @@ class WindowService : LifecycleService() {
 
     override fun onCreate() {
         super.onCreate()
+        isServiceDestroyed = false
         YAMFManagerProxy.addServiceConnectedListener(serviceConnectedListener)
     }
 

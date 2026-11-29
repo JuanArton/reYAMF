@@ -1,4 +1,5 @@
 [versions]
+composeBom = "2024.10.01"
 activityCompose = "1.9.3"
 agp = "8.9.3"
 annotation = "1.9.1"
@@ -59,6 +60,12 @@ androidx-constraintlayout = { group = "androidx.constraintlayout", name = "const
 rikka-hidden-stub = { module = "dev.rikka.hidden:stub", version.ref = "rikka-hidden" }
 rikka-hidden-compat = { module = "dev.rikka.hidden:compat", version.ref = "rikka-hidden" }
 androidx-wear = { group = "androidx.wear", name = "wear", version.ref = "wear" }
+androidx-compose-bom = { group = "androidx.compose", name = "compose-bom", version.ref = "composeBom" }
+androidx-compose-ui = { group = "androidx.compose.ui", name = "ui" }
+androidx-compose-ui-graphics = { group = "androidx.compose.ui", name = "ui-graphics" }
+androidx-compose-ui-tooling-preview = { group = "androidx.compose.ui", name = "ui-tooling-preview" }
+androidx-compose-material3 = { group = "androidx.compose.material3", name = "material3" }
+androidx-activity-compose = { group = "androidx.activity", name = "activity-compose", version.ref = "activityCompose" }
 hilt-android = { module = "com.google.dagger:hilt-android", version.ref = "hiltAndroid" }
 hilt-android-compiler = { group = "com.google.dagger", name = "hilt-android-compiler", version.ref = "hiltCompiler" }
 androidx-hilt-compiler = { module = "androidx.hilt:hilt-compiler", version.ref = "hiltCompilerVersion" }
@@ -73,5 +80,6 @@ rikka-tools-refine = { id = "dev.rikka.tools.refine", version.ref = "rikkaDevToo
 ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
 hiltAndroid = { id = "com.google.dagger.hilt.android", version.ref = "hiltAndroid" }
 kotlin-parcelize = { id = "org.jetbrains.kotlin.plugin.parcelize",  version.ref = "kotlinPlugin" }
+compose-compiler = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
 
 

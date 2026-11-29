@@ -1,4 +1,3 @@
-// IYAMFManager.aidl
 package com.mja.reyamf.xposed;
 
 import com.mja.reyamf.xposed.IOpenCountListener;

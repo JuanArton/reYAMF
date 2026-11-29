@@ -7,73 +7,61 @@ import android.content.Context.DISPLAY_SERVICE
 import android.content.Context.WINDOW_SERVICE
 import android.content.Intent
 import android.content.IntentFilter
-import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Bitmap
-import android.graphics.Color
 import android.graphics.PixelFormat
-import android.graphics.RenderEffect
-import android.graphics.Shader
 import android.graphics.SurfaceTexture
 import android.graphics.drawable.BitmapDrawable
 import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Bundle
 import android.util.Log
-import android.util.TypedValue
 import android.view.Display
-import android.view.GestureDetector
 import android.view.Gravity
 import android.view.InputDevice
-import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.TextureView
+import android.view.VelocityTracker
 import android.view.View
-import android.view.ViewGroup
+import android.view.ViewConfiguration
 import android.view.WindowManager
-import android.widget.ImageButton
 import androidx.appcompat.view.ContextThemeWrapper
-import androidx.core.graphics.ColorUtils
-import androidx.core.view.isVisible
-import androidx.core.view.updateLayoutParams
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import androidx.dynamicanimation.animation.FlingAnimation
 import androidx.dynamicanimation.animation.flingAnimationOf
-import androidx.wear.widget.RoundedDrawable
-import com.google.android.material.color.MaterialColors
 import com.mja.reyamf.R
-import com.mja.reyamf.common.getAttr
 import com.mja.reyamf.common.gson
 import com.mja.reyamf.common.model.Config
-import com.mja.reyamf.common.onException
-import com.mja.reyamf.common.runMain
-import com.mja.reyamf.databinding.LeftBackGestureOverlayBinding
-import com.mja.reyamf.databinding.RightBackGestureOverlayBinding
-import com.mja.reyamf.databinding.WindowAppBinding
 import com.mja.reyamf.manager.services.YAMFManagerProxy
+import com.mja.reyamf.manager.sidebar.SidebarService
+import com.mja.reyamf.manager.ui.theme.ReyamfTheme
+import com.mja.reyamf.manager.ui.window.AppWindowScreen
+import com.mja.reyamf.manager.utils.OverlayLifecycleOwner
 import com.mja.reyamf.manager.utils.TipUtil
-import com.mja.reyamf.xposed.utils.animateAlpha
-import com.mja.reyamf.xposed.utils.animateResize
-import com.mja.reyamf.xposed.utils.animateScaleThenResize
 import com.mja.reyamf.xposed.utils.dpToPx
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlin.math.floor
 import kotlin.math.pow
 import kotlin.math.sign
 import kotlin.math.sqrt
 
-@SuppressLint("ClickableViewAccessibility", "SetTextI18n")
+@SuppressLint("ClickableViewAccessibility")
 class AppWindow(
     val context: Context,
     val displayId: Int,
@@ -94,42 +82,51 @@ class AppWindow(
         gson.fromJson(YAMFManagerProxy.getConfigJson(), Config::class.java)
     }.getOrNull() ?: Config()
 
-    lateinit var binding: WindowAppBinding
-    lateinit var bindingLeftBackGesture: LeftBackGestureOverlayBinding
-    lateinit var bindingRightBackGesture: RightBackGestureOverlayBinding
+    lateinit var surfaceView: View
+    private lateinit var composeView: ComposeView
+    private lateinit var leftBackGesture: View
+    private lateinit var rightBackGesture: View
 
     private val surfaceOnTouchListener = SurfaceOnTouchListener()
     private val surfaceOnGenericMotionListener = SurfaceOnGenericMotionListener()
 
-    var rotateLock = false
-    var isMini = false
-    var isCollapsed = false
+    private var isMini by mutableStateOf(false)
+    private var isCollapsed by mutableStateOf(false)
+    private var isSuperShown by mutableStateOf(false)
+    private var isClosing by mutableStateOf(false)
+    private var blurBitmap by mutableStateOf<Bitmap?>(null)
+    private var taskIcon by mutableStateOf<Bitmap?>(null)
+    private var windowWidthDp by mutableStateOf(config.defaultWindowWidth.dp)
+    private var windowHeightDp by mutableStateOf(config.defaultWindowHeight.dp)
+    private var previewWidthDp by mutableStateOf(config.defaultWindowWidth.dp)
+    private var previewHeightDp by mutableStateOf(config.defaultWindowHeight.dp)
+    private var isResizingLayout = false
+    private var orientation by mutableIntStateOf(0)
+
     private var halfWidth = 0
     private var halfHeight = 0
-    lateinit var surfaceView: View
     private var newDpi = calculateDpi(
         config.defaultWindowWidth, config.defaultWindowHeight,
         calculateScreenInches(config.defaultWindowWidth, config.defaultWindowHeight)
     ) - config.reduceDPI
-    private var originalWidth: Int = 0
-    private var originalHeight: Int = 0
+    private var originalWidthPx: Int = 0
+    private var originalHeightPx: Int = 0
     private var isResize: Boolean = true
-    private var orientation = 0
     private var params = WindowManager.LayoutParams()
     private var paramsBg = WindowManager.LayoutParams()
-    private var backGestureJob: Job? = null
     private var superClickJob: Job? = null
     private var lastClickTime = 0L
     private val DOUBLE_CLICK_TIME_DELTA: Long = 300
-    private var isSuperShown = false
     private var isDestroyed = false
     private var isTop = true
+    private var isReordering = false
+    private var isAnimatingSize = false
+    private var sizeAnimationJob: Job? = null
     private var windowSurface: Surface? = null
+    private var savedSurfaceTexture: SurfaceTexture? = null
+    private var lifecycleOwner: OverlayLifecycleOwner? = null
 
-    // Off-main-thread touch injection.  Every ACTION_MOVE via synchronous AIDL Binder blocks the
-    // main thread for ~0.5-1 ms per event which at 60 fps is enough to cause consistent frame
-    // drops and flickering.  An unbounded Channel + single-consumer coroutine ensures events stay
-    // ordered and ACTION_UP/ACTION_DOWN are never dropped during rapid scrolling.
+    // Off-main-thread touch injection.
     private val injectionChannel = Channel<MotionEvent>(Channel.UNLIMITED)
     private var injectionJob: Job? = null
 
@@ -143,19 +140,14 @@ class AppWindow(
 
     init {
         runCatching {
-            binding = WindowAppBinding.inflate(LayoutInflater.from(themedContext))
-            bindingLeftBackGesture = LeftBackGestureOverlayBinding.inflate(LayoutInflater.from(themedContext))
-            bindingRightBackGesture = RightBackGestureOverlayBinding.inflate(LayoutInflater.from(themedContext))
-        }.onException { e ->
+            doInit()
+        }.onFailure { e ->
             Log.e(TAG, "Failed to create new window view", e)
             TipUtil.showToast("Failed to create new window view")
-        }.onSuccess {
-            doInit()
         }
     }
 
     private fun doInit() {
-        // Start async touch-injection consumer before any touch listeners are registered
         injectionJob = CoroutineScope(Dispatchers.IO + SupervisorJob()).launch {
             for (event in injectionChannel) {
                 runCatching {
@@ -167,16 +159,20 @@ class AppWindow(
             }
         }
 
-        when (config.surfaceView) {
-            0 -> {
-                surfaceView = binding.viewSurface
-                binding.viewTexture.visibility = View.GONE
+        surfaceView = when (config.surfaceView) {
+            0 -> SurfaceView(themedContext).apply {
+                holder.addCallback(this@AppWindow)
             }
-            1 -> {
-                surfaceView = binding.viewTexture
-                binding.viewSurface.visibility = View.GONE
+            1 -> TextureView(themedContext).apply {
+                surfaceTextureListener = this@AppWindow
+            }
+            else -> SurfaceView(themedContext).apply {
+                holder.addCallback(this@AppWindow)
             }
         }
+
+        surfaceView.setOnTouchListener(surfaceOnTouchListener)
+        surfaceView.setOnGenericMotionListener(surfaceOnGenericMotionListener)
 
         params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -196,26 +192,25 @@ class AppWindow(
         params.y = when (rotation) {
             Surface.ROTATION_0, Surface.ROTATION_180 -> {
                 orientation = 0
-                binding.rlBarControllerSide.isVisible = false
                 config.portraitY
             }
             Surface.ROTATION_90, Surface.ROTATION_270 -> {
                 orientation = 1
-                binding.rlBarControllerBottom.isVisible = false
                 config.landscapeY
             }
             else -> 0
         }
 
+        val cascadeOffset = ((displayId % 5) * 20).dpToPx().toInt()
         params.apply {
             if (orientation == 0) {
                 gravity = Gravity.CENTER
-                y = -80.dpToPx().toInt()
+                y = -80.dpToPx().toInt() + cascadeOffset
             } else {
                 gravity = Gravity.TOP or Gravity.START
-                y = 0
+                y = cascadeOffset
             }
-            x = 0
+            x = cascadeOffset
         }
 
         paramsBg = WindowManager.LayoutParams(
@@ -224,161 +219,125 @@ class AppWindow(
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
             PixelFormat.TRANSLUCENT
-        )
-        paramsBg.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-
-        bindingLeftBackGesture.root.let {
-            paramsBg.gravity = Gravity.START or Gravity.TOP
-            windowManager.addView(bindingLeftBackGesture.root, paramsBg)
+        ).apply {
+            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            gravity = Gravity.START or Gravity.TOP
         }
 
-        bindingRightBackGesture.root.let {
-            val paramsBgR = WindowManager.LayoutParams(
-                20.dpToPx().toInt(),
-                WindowManager.LayoutParams.MATCH_PARENT,
-                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
-                PixelFormat.TRANSLUCENT
-            )
-            paramsBgR.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-            paramsBgR.gravity = Gravity.END or Gravity.TOP
-            windowManager.addView(bindingRightBackGesture.root, paramsBgR)
+        leftBackGesture = View(themedContext)
+        windowManager.addView(leftBackGesture, paramsBg)
+
+        val paramsBgR = WindowManager.LayoutParams(
+            20.dpToPx().toInt(),
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            gravity = Gravity.END or Gravity.TOP
+        }
+        rightBackGesture = View(themedContext)
+        windowManager.addView(rightBackGesture, paramsBgR)
+
+        originalWidthPx = config.defaultWindowWidth.dpToPx().toInt()
+        originalHeightPx = config.defaultWindowHeight.dpToPx().toInt()
+
+        val owner = OverlayLifecycleOwner()
+        lifecycleOwner = owner
+        composeView = ComposeView(themedContext).apply {
+            owner.attachTo(this)
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnLifecycleDestroyed(owner))
+            setContent {
+                ReyamfTheme {
+                    AppWindowScreen(
+                        surfaceView = surfaceView,
+                        isCollapsed = isCollapsed,
+                        isMini = isMini,
+                        isSuperShown = isSuperShown,
+                        isClosing = isClosing,
+                        blurBitmap = blurBitmap,
+                        taskIcon = taskIcon,
+                        windowWidthDp = previewWidthDp,
+                        windowHeightDp = previewHeightDp,
+                        cornerRadiusDp = config.windowRoundedCorner.dp,
+                        orientation = orientation,
+                        onExpand = {
+                            isCollapsed = false
+                            leftBackGesture.visibility = View.VISIBLE
+                            rightBackGesture.visibility = View.VISIBLE
+                            updateWindowLayoutSize()
+                        },
+                        onMiniRestore = {
+                            restoreMini()
+                        },
+                        onCloseSuper = {
+                            hideSuperLayout()
+                        },
+                        onMinimize = {
+                            hideSuperLayout {
+                                startMinimize()
+                            }
+                        },
+                        onFullscreen = {
+                            hideSuperLayout {
+                                YAMFManagerProxy.moveToFullscreen(displayId)
+                                performClose()
+                            }
+                        },
+                        onCollapse = {
+                            hideSuperLayout {
+                                isCollapsed = true
+                                leftBackGesture.visibility = View.GONE
+                                rightBackGesture.visibility = View.GONE
+                                updateWindowLayoutSize()
+                            }
+                        },
+                        onClose = {
+                            performClose()
+                        },
+                        onResizeStart = {
+                            isResizingLayout = true
+                        },
+                        onResizeDelta = { dx, dy ->
+                            val density = themedContext.resources.displayMetrics.density
+                            val newW = (previewWidthDp.value + dx / density).coerceAtLeast(120f)
+                            val newH = (previewHeightDp.value + dy / density).coerceAtLeast(160f)
+                            previewWidthDp = newW.dp
+                            previewHeightDp = newH.dp
+                            updateWindowLayoutSize()
+                        },
+                        onResizeEnd = {
+                            isResizingLayout = false
+                            windowWidthDp = previewWidthDp
+                            windowHeightDp = previewHeightDp
+                            updateWindowLayoutSize()
+                            val wPx = previewWidthDp.value.dpToPx().toInt()
+                            val hPx = previewHeightDp.value.dpToPx().toInt()
+                            val targetDpi = calculateDpi(wPx, hPx, calculateScreenInches(wPx, hPx)) - config.reduceDPI
+                            if (surfaceView is TextureView) {
+                                (surfaceView as TextureView).surfaceTexture?.setDefaultBufferSize(wPx, hPx)
+                            }
+                            YAMFManagerProxy.resizeVirtualDisplay(displayId, wPx, hPx, targetDpi)
+                        },
+                        onSuperTouch = { event ->
+                            handleSuperBarTouch(event)
+                            moveToTopIfNeed(event)
+                            true
+                        }
+                    )
+                }
+            }
         }
 
-        binding.root.let { layout ->
-            windowManager.addView(layout, params)
-        }
-
-        binding.rootClickMask.setOnTouchListener { _, event ->
-            moveGestureDetector.onTouchEvent(event)
-            moveToTopIfNeed(event)
-            true
-        }
-
-        binding.cvBarClickMask.setOnClickListener {
-            handleBarDoubleClick()
-        }
-
-        binding.cvBarSideClickMask.setOnClickListener {
-            handleBarDoubleClick()
-        }
-
-        binding.ibSuper.setOnClickListener {
-            handleSuperClick()
-        }
-
-        binding.cvBarClickMask.setOnTouchListener { _, event ->
-            moveGestureDetector.onTouchEvent(event)
-            moveToTopIfNeed(event)
-            false
-        }
-
-        binding.cvBarSideClickMask.setOnTouchListener { _, event ->
-            moveGestureDetector.onTouchEvent(event)
-            moveToTopIfNeed(event)
-            false
-        }
-
-        binding.ibSuper.setOnTouchListener { _, event ->
-            moveGestureDetector.onTouchEvent(event)
-            moveToTopIfNeed(event)
-            false
-        }
-
-        rightResize(binding.ibRightResize)
-
-        surfaceView.setOnTouchListener(surfaceOnTouchListener)
-        surfaceView.setOnGenericMotionListener(surfaceOnGenericMotionListener)
-
-        binding.ibClose.setOnClickListener {
-            performClose()
-        }
-
-        binding.ibFullscreen.setOnClickListener {
-            hideSuperLayout()
-            YAMFManagerProxy.moveToFullscreen(displayId)
-            binding.ibClose.callOnClick()
-        }
-
-        binding.ibMinimize.setOnClickListener {
-            hideSuperLayout { changeMini() }
-        }
-
-        binding.ibCollapse.setOnClickListener {
-            hideSuperLayout { changeCollapsed() }
-        }
-
-        binding.ibSuperClose.setOnClickListener {
-            hideSuperLayout()
-        }
-
-        (surfaceView as? TextureView)?.surfaceTextureListener = this
-        (surfaceView as? SurfaceView)?.holder?.addCallback(this)
+        params.width = computeTargetWindowWidthPx()
+        windowManager.addView(composeView, params)
+        SidebarService.bringToFront()
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             context.registerReceiver(broadcastReceiver, IntentFilter(ACTION_RESET_ALL_WINDOW), Context.RECEIVER_EXPORTED)
         } else {
             context.registerReceiver(broadcastReceiver, IntentFilter(ACTION_RESET_ALL_WINDOW))
-        }
-
-        val width = config.defaultWindowWidth.dpToPx().toInt()
-        val height = config.defaultWindowHeight.dpToPx().toInt()
-        surfaceView.updateLayoutParams {
-            this.width = width
-            this.height = height
-        }
-        binding.vSizePreviewer.updateLayoutParams {
-            this.width = width
-            this.height = height
-        }
-
-        isResize = false
-        binding.cvBackground.post {
-            originalWidth = binding.cvBackground.width
-            originalHeight = binding.cvBackground.height
-            binding.cvBackground.visibility = View.VISIBLE
-
-            binding.cvBackground.radius = config.windowRoundedCorner.dpToPx()
-            binding.cvappIcon.radius = config.windowRoundedCorner.dpToPx()
-
-            binding.cvParent.radius = (config.windowRoundedCorner + 2).dpToPx()
-            originalWidth = binding.cvParent.width
-            originalHeight = binding.cvParent.height
-            binding.cvParent.visibility = View.VISIBLE
-
-            animateScaleThenResize(
-                binding.cvBackground,
-                0F, 0F,
-                1F, 1F,
-                0.5F, 0.5F,
-                originalWidth, originalHeight,
-                context
-            ) {
-                setBackgroundWrapContent()
-
-                if (config.animationSpeed <= 0f) {
-                    binding.cvParent.strokeWidth = 2.dpToPx().toInt()
-                } else {
-                    CoroutineScope(Dispatchers.Main).launch {
-                        delay(200)
-                        binding.cvParent.strokeWidth = 2.dpToPx().toInt()
-                    }
-                }
-
-                isResize = true
-            }
-        }
-    }
-
-    private fun handleBarDoubleClick() {
-        val clickTime = System.currentTimeMillis()
-        if (clickTime - lastClickTime < DOUBLE_CLICK_TIME_DELTA) {
-            superClickJob?.cancel()
-            superClickJob = null
-            lastClickTime = 0L
-            performClose()
-        } else {
-            lastClickTime = clickTime
         }
     }
 
@@ -404,87 +363,79 @@ class AppWindow(
     private fun showSuperLayout() {
         if (surfaceView is TextureView) {
             val bmp = (surfaceView as TextureView).bitmap
-            if (bmp != null) {
-                binding.ivSuperBlur.setImageBitmap(bmp)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    binding.ivSuperBlur.setRenderEffect(
-                        RenderEffect.createBlurEffect(25f, 25f, Shader.TileMode.CLAMP)
-                    )
-                }
-                val surfaceColor = MaterialColors.getColor(binding.root, com.google.android.material.R.attr.colorSurface)
-                binding.vSuperScrim.setBackgroundColor(ColorUtils.setAlphaComponent(surfaceColor, (0.75f * 255).toInt()))
-                binding.ivSuperBlur.visibility = View.VISIBLE
-                binding.vSuperScrim.visibility = View.VISIBLE
-                binding.clSuperLayout.setBackgroundColor(Color.TRANSPARENT)
-            } else {
-                binding.ivSuperBlur.visibility = View.GONE
-                binding.vSuperScrim.visibility = View.GONE
-                binding.clSuperLayout.setBackgroundColor(
-                    MaterialColors.getColor(binding.root, com.google.android.material.R.attr.colorSurface)
-                )
-            }
+            blurBitmap = bmp
         } else {
-            // SurfaceView - keep current implementation (solid colorSurface background)
-            binding.ivSuperBlur.visibility = View.GONE
-            binding.vSuperScrim.visibility = View.GONE
-            binding.clSuperLayout.setBackgroundColor(
-                MaterialColors.getColor(binding.root, com.google.android.material.R.attr.colorSurface)
-            )
+            blurBitmap = null
         }
         isSuperShown = true
-        animateAlpha(binding.clSuperLayout, 0f, 1f)
     }
 
     private fun hideSuperLayout(onEnd: (() -> Unit)? = null) {
         isSuperShown = false
-        animateAlpha(binding.clSuperLayout, 1f, 0f) {
-            binding.clSuperLayout.visibility = View.GONE
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                binding.ivSuperBlur.setRenderEffect(null)
+        blurBitmap = null
+        onEnd?.invoke()
+    }
+
+    private fun startMinimize() {
+        if (isMini || isDestroyed) return
+        sizeAnimationJob?.cancel()
+        isAnimatingSize = true
+        isMini = true
+        leftBackGesture.visibility = View.GONE
+        rightBackGesture.visibility = View.GONE
+        updateWindowLayoutSize()
+
+        sizeAnimationJob = CoroutineScope(Dispatchers.Main).launch {
+            delay(240)
+            isAnimatingSize = false
+            if (!isDestroyed && isMini) {
+                val wPx = (previewWidthDp.value / 2).dpToPx().toInt()
+                val hPx = (previewHeightDp.value / 2).dpToPx().toInt()
+//                val dpi = calculateDpi(wPx, hPx, calculateScreenInches(wPx, hPx)) - config.reduceDPI
+//                if (surfaceView is TextureView) {
+//                    (surfaceView as TextureView).surfaceTexture?.setDefaultBufferSize(wPx, hPx)
+//                }
+//                YAMFManagerProxy.resizeVirtualDisplay(displayId, wPx, hPx, dpi)
             }
-            binding.ivSuperBlur.setImageDrawable(null)
-            binding.ivSuperBlur.visibility = View.GONE
-            binding.vSuperScrim.visibility = View.GONE
-            onEnd?.invoke()
+        }
+    }
+
+    private fun restoreMini() {
+        if (!isMini || isDestroyed) return
+        sizeAnimationJob?.cancel()
+        isAnimatingSize = true
+        isMini = false
+        leftBackGesture.visibility = View.VISIBLE
+        rightBackGesture.visibility = View.VISIBLE
+        updateWindowLayoutSize()
+
+        sizeAnimationJob = CoroutineScope(Dispatchers.Main).launch {
+            delay(240)
+            isAnimatingSize = false
+            if (!isDestroyed && !isMini) {
+                val wPx = previewWidthDp.value.dpToPx().toInt()
+                val hPx = previewHeightDp.value.dpToPx().toInt()
+//                val dpi = calculateDpi(wPx, hPx, calculateScreenInches(wPx, hPx)) - config.reduceDPI
+//                if (surfaceView is TextureView) {
+//                    (surfaceView as TextureView).surfaceTexture?.setDefaultBufferSize(wPx, hPx)
+//                }
+//                YAMFManagerProxy.resizeVirtualDisplay(displayId, wPx, hPx, dpi)
+            }
         }
     }
 
     private fun performClose() {
-        isResize = false
+        sizeAnimationJob?.cancel()
+        sizeAnimationJob = null
         superClickJob?.cancel()
         superClickJob = null
-        backGestureJob?.cancel()
-        backGestureJob = null
-
-        binding.cvappIcon.visibility = View.INVISIBLE
-        if (orientation == 0) {
-            animateAlpha(binding.rlBarControllerBottom, 1f, 0f) {
-                binding.rlBarControllerBottom.visibility = View.GONE
-            }
-        } else {
-            animateAlpha(binding.rlBarControllerSide, 1f, 0f) {
-                binding.rlBarControllerSide.visibility = View.GONE
-            }
-        }
-
         if (config.animationSpeed <= 0f) {
             onDestroy()
         } else {
-            CoroutineScope(Dispatchers.IO).launch {
+            isClosing = true
+            CoroutineScope(Dispatchers.Main).launch {
                 delay(200)
-
-                withContext(Dispatchers.Main) {
-                    animateScaleThenResize(
-                        binding.cvParent,
-                        1F, 1F,
-                        0F, 0F,
-                        0.5F, 0.5F,
-                        0, 0,
-                        context
-                    ) {
-                        onDestroy()
-                    }
-                }
+                onDestroy()
             }
         }
     }
@@ -492,58 +443,95 @@ class AppWindow(
     fun onDestroy() {
         if (isDestroyed) return
         isDestroyed = true
+        Log.d(TAG, "onDestroy: displayId=$displayId")
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            binding.ivSuperBlur.setRenderEffect(null)
-        }
-        binding.ivSuperBlur.setImageDrawable(null)
-
+        sizeAnimationJob?.cancel()
+        sizeAnimationJob = null
         superClickJob?.cancel()
         superClickJob = null
-        backGestureJob?.cancel()
-        // Stop async injection before tearing down views
+        xAnimation?.cancel()
+        yAnimation?.cancel()
+        velocityTracker?.recycle()
+        velocityTracker = null
         injectionJob?.cancel()
         injectionChannel.close()
+
         runCatching { context.unregisterReceiver(broadcastReceiver) }
-        runCatching { windowManager.removeView(binding.root) }
-        runCatching { windowManager.removeView(bindingLeftBackGesture.root) }
-        runCatching { windowManager.removeView(bindingRightBackGesture.root) }
+        runCatching { windowManager.removeView(composeView) }
+        runCatching { windowManager.removeView(leftBackGesture) }
+        runCatching { windowManager.removeView(rightBackGesture) }
         YAMFManagerProxy.destroyWindow(displayId)
+        lifecycleOwner?.destroy()
+        lifecycleOwner = null
         windowSurface?.release()
         windowSurface = null
+        savedSurfaceTexture?.release()
+        savedSurfaceTexture = null
         onDestroyCallback(displayId)
     }
 
+    private fun computeTargetWindowWidthPx(): Int {
+        return when {
+            isCollapsed || isMini -> WindowManager.LayoutParams.WRAP_CONTENT
+            else -> {
+                val extraSideBarDp = if (orientation == 1) 25f else 0f
+                (previewWidthDp.value + extraSideBarDp + 4f).dpToPx().toInt()
+            }
+        }
+    }
+
+    private fun updateWindowLayoutSize() {
+        if (!::composeView.isInitialized || isDestroyed) return
+        val targetWidth = computeTargetWindowWidthPx()
+        if (params.width != targetWidth) {
+            params.width = targetWidth
+            runCatching { windowManager.updateViewLayout(composeView, params) }
+        }
+    }
+
     fun resetWindow() {
-        val lp = binding.root.layoutParams as WindowManager.LayoutParams
-        lp.x = 0
-        lp.y = 0
-        windowManager.updateViewLayout(binding.root, lp)
-        val width = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 200F, context.resources.displayMetrics).toInt()
-        val height = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 300F, context.resources.displayMetrics).toInt()
-        binding.vSizePreviewer.updateLayoutParams {
-            this.width = width
-            this.height = height
-        }
-        surfaceView.updateLayoutParams {
-            this.width = width
-            this.height = height
-        }
+        params.x = 0
+        params.y = 0
+        windowWidthDp = 200.dp
+        windowHeightDp = 300.dp
+        previewWidthDp = 200.dp
+        previewHeightDp = 300.dp
+        params.width = computeTargetWindowWidthPx()
+        windowManager.updateViewLayout(composeView, params)
+        val width = 200.dpToPx().toInt()
+        val height = 300.dpToPx().toInt()
         val targetDpi = calculateDpi(width, height, calculateScreenInches(width, height)) - config.reduceDPI
         YAMFManagerProxy.resizeVirtualDisplay(displayId, width, height, targetDpi)
     }
 
+    private fun bringViewsToFront() {
+        if (isDestroyed) return
+        runCatching {
+            windowManager.removeViewImmediate(leftBackGesture)
+            windowManager.removeViewImmediate(rightBackGesture)
+            windowManager.addView(leftBackGesture, leftBackGesture.layoutParams)
+            windowManager.addView(rightBackGesture, rightBackGesture.layoutParams)
+
+            isReordering = true
+            try {
+                windowManager.removeViewImmediate(composeView)
+                windowManager.addView(composeView, params)
+                val textureView = surfaceView as? TextureView
+                val preserved = savedSurfaceTexture
+                if (textureView != null && preserved != null && textureView.surfaceTexture == null) {
+                    runCatching { textureView.setSurfaceTexture(preserved) }
+                    savedSurfaceTexture = null
+                }
+            } finally {
+                isReordering = false
+            }
+            SidebarService.bringToFront()
+        }
+    }
+
     private fun moveToTop() {
         isTop = true
-        runCatching {
-            windowManager.removeView(bindingLeftBackGesture.root)
-            windowManager.removeView(bindingRightBackGesture.root)
-            windowManager.addView(bindingLeftBackGesture.root, bindingLeftBackGesture.root.layoutParams)
-            windowManager.addView(bindingRightBackGesture.root, bindingRightBackGesture.root.layoutParams)
-
-            windowManager.removeView(binding.root)
-            windowManager.addView(binding.root, binding.root.layoutParams)
-        }
+        bringViewsToFront()
         YAMFManagerProxy.windowMovedToTop(displayId)
     }
 
@@ -561,61 +549,29 @@ class AppWindow(
             @Suppress("DEPRECATION")
             taskData.getParcelable("icon")
         }
-        val backgroundColor = taskData.getInt("backgroundColor")
-        val statusBarColor = taskData.getInt("statusBarColor")
-        val navigationBarColor = taskData.getInt("navigationBarColor")
 
-        val iconDrawable = iconBitmap?.let { BitmapDrawable(context.resources, it) }
-            ?: packageName?.let {
-                runCatching { context.packageManager.getApplicationIcon(it) }.getOrNull()
+        if (iconBitmap != null) {
+            taskIcon = iconBitmap
+        } else if (packageName != null) {
+            val drawable = runCatching { context.packageManager.getApplicationIcon(packageName) }.getOrNull()
+            if (drawable is BitmapDrawable) {
+                taskIcon = drawable.bitmap
             }
-
-        if (iconDrawable != null) {
-            binding.appIcon.setImageDrawable(RoundedDrawable().apply {
-                drawable = iconDrawable
-                isClipEnabled = true
-                radius = 100
-            })
-        }
-
-        if (config.coloredController) {
-            val onStateBar = if (MaterialColors.isColorLight(ColorUtils.compositeColors(statusBarColor, backgroundColor)) xor ((context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES)) {
-                themedContext.theme.getAttr(com.google.android.material.R.attr.colorOnPrimaryContainer).data
-            } else {
-                themedContext.theme.getAttr(com.google.android.material.R.attr.colorOnPrimary).data
-            }
-
-            binding.ibClose.imageTintList = ColorStateList.valueOf(onStateBar)
-            binding.background.setBackgroundColor(navigationBarColor)
-
-            val onNavigationBar = if (MaterialColors.isColorLight(ColorUtils.compositeColors(navigationBarColor, backgroundColor)) xor ((context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES)) {
-                themedContext.theme.getAttr(com.google.android.material.R.attr.colorOnPrimaryContainer).data
-            } else {
-                themedContext.theme.getAttr(com.google.android.material.R.attr.colorOnPrimary).data
-            }
-
-            binding.ibMinimize.imageTintList = ColorStateList.valueOf(onNavigationBar)
-            binding.ibFullscreen.imageTintList = ColorStateList.valueOf(onNavigationBar)
-            binding.ibRightResize.imageTintList = ColorStateList.valueOf(onNavigationBar)
         }
     }
 
     fun onTopDisplayChanged(topDisplayId: Int) {
+        val wasTop = isTop
         isTop = (topDisplayId == displayId)
-        if (isMini || isCollapsed || !isTop) {
-            bindingLeftBackGesture.root.visibility = View.GONE
-            bindingRightBackGesture.root.visibility = View.GONE
-        } else {
-            bindingLeftBackGesture.root.visibility = View.VISIBLE
-            bindingRightBackGesture.root.visibility = View.VISIBLE
+        if (!wasTop && isTop) {
+            bringViewsToFront()
         }
-
-        if (!isMini && !isCollapsed) {
-            if (orientation == 0) {
-                binding.rlBarControllerBottom.visibility = View.VISIBLE
-            } else {
-                binding.rlBarControllerSide.visibility = View.VISIBLE
-            }
+        if (isMini || isCollapsed || !isTop) {
+            leftBackGesture.visibility = View.GONE
+            rightBackGesture.visibility = View.GONE
+        } else {
+            leftBackGesture.visibility = View.VISIBLE
+            rightBackGesture.visibility = View.VISIBLE
         }
     }
 
@@ -624,16 +580,13 @@ class AppWindow(
             val t = halfHeight
             halfHeight = halfWidth
             halfWidth = t
-            val surfaceWidth = surfaceView.width
-            val surfaceHeight = surfaceView.height
-            binding.vSizePreviewer.updateLayoutParams {
-                width = surfaceHeight
-                height = surfaceWidth
-            }
-            surfaceView.updateLayoutParams {
-                width = surfaceHeight
-                height = surfaceWidth
-            }
+            val currentW = windowWidthDp
+            val currentH = windowHeightDp
+            windowWidthDp = currentH
+            windowHeightDp = currentW
+            previewWidthDp = currentH
+            previewHeightDp = currentW
+            updateWindowLayoutSize()
         }
     }
 
@@ -655,201 +608,29 @@ class AppWindow(
     }
 
     override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) {
+        if (isResizingLayout || isAnimatingSize || isCollapsed || isMini) return
         if (isResize) {
-            if (!isMini) {
-                newDpi = calculateDpi(width, height, calculateScreenInches(width, height)) - config.reduceDPI
-                YAMFManagerProxy.resizeVirtualDisplay(displayId, width, height, newDpi)
-                surface.setDefaultBufferSize(width, height)
-                halfWidth = width % 2
-                halfHeight = height % 2
-            } else {
-                newDpi = calculateDpi(width, height, calculateScreenInches(width, height)) - config.reduceDPI
-                YAMFManagerProxy.resizeVirtualDisplay(displayId, width * 2 + halfWidth, height * 2 + halfHeight, newDpi)
-                surface.setDefaultBufferSize(width * 2 + halfWidth, height * 2 + halfHeight)
-            }
+            newDpi = calculateDpi(width, height, calculateScreenInches(width, height)) - config.reduceDPI
+            YAMFManagerProxy.resizeVirtualDisplay(displayId, width, height, newDpi)
+            surface.setDefaultBufferSize(width, height)
+            halfWidth = width % 2
+            halfHeight = height % 2
         }
     }
 
     override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
+        if (isReordering) {
+            savedSurfaceTexture = surface
+            return false
+        }
         YAMFManagerProxy.setWindowSurface(displayId, null)
         windowSurface?.release()
         windowSurface = null
+        savedSurfaceTexture = null
         return true
     }
 
     override fun onSurfaceTextureUpdated(surface: SurfaceTexture) {}
-
-    private fun changeMini() {
-        isCollapsed = false
-        isResize = false
-
-        if (isMini) {
-            isMini = false
-            isResize = true
-            binding.rootClickMask.visibility = View.GONE
-
-            if (surfaceView is SurfaceView) {
-                binding.cvBackground.updateLayoutParams {
-                    width = originalWidth
-                    height = originalHeight
-                }
-                setBackgroundWrapContent()
-                setParentWrapContent()
-                if (orientation == 0) {
-                    binding.rlBarControllerBottom.visibility = View.VISIBLE
-                    binding.rlBarControllerSide.visibility = View.GONE
-                } else {
-                    binding.rlBarControllerSide.visibility = View.VISIBLE
-                    binding.rlBarControllerBottom.visibility = View.GONE
-                }
-            } else {
-                binding.cvBackground.updateLayoutParams {
-                    width = originalWidth
-                    height = originalHeight
-                }
-                animateScaleThenResize(
-                    binding.cvBackground,
-                    0.5F, 0.5F,
-                    1F, 1F,
-                    0F, 0F,
-                    originalWidth, originalHeight,
-                    context
-                ) {
-                    setBackgroundWrapContent()
-                    setParentWrapContent()
-                    bindingLeftBackGesture.root.visibility = View.VISIBLE
-                    bindingRightBackGesture.root.visibility = View.VISIBLE
-                }
-            }
-
-            binding.ibRightResize.visibility = View.VISIBLE
-            if (orientation == 0) {
-                binding.rlBarControllerBottom.visibility = View.VISIBLE
-            } else {
-                binding.rlBarControllerSide.visibility = View.VISIBLE
-            }
-            surfaceView.visibility = View.VISIBLE
-            surfaceView.setOnTouchListener(surfaceOnTouchListener)
-            surfaceView.setOnGenericMotionListener(surfaceOnGenericMotionListener)
-            return
-        } else {
-            binding.rootClickMask.visibility = View.VISIBLE
-            binding.rlBarControllerBottom.visibility = View.GONE
-            binding.rlBarControllerSide.visibility = View.GONE
-            isMini = true
-
-            if (config.surfaceView == 1) {
-                binding.cvBackground.updateLayoutParams {
-                    width = originalWidth / 2
-                    height = originalHeight / 2
-                }
-            } else {
-                animateResize(
-                    binding.cvBackground,
-                    originalWidth, originalWidth / 2,
-                    originalHeight, originalHeight / 2,
-                    context
-                ) {
-                    isResize = true
-                    bindingLeftBackGesture.root.visibility = View.GONE
-                    bindingRightBackGesture.root.visibility = View.GONE
-                }
-            }
-
-            binding.ibRightResize.visibility = View.GONE
-            surfaceView.setOnTouchListener(null)
-            surfaceView.setOnGenericMotionListener(null)
-            return
-        }
-    }
-
-    private fun setBackgroundWrapContent() {
-        val layoutParams = binding.cvBackground.layoutParams
-        layoutParams.width = ViewGroup.LayoutParams.WRAP_CONTENT
-        layoutParams.height = ViewGroup.LayoutParams.WRAP_CONTENT
-        binding.cvBackground.layoutParams = layoutParams
-    }
-
-    private fun setParentWrapContent() {
-        val layoutParams = binding.cvParent.layoutParams
-        layoutParams.width = ViewGroup.LayoutParams.WRAP_CONTENT
-        layoutParams.height = ViewGroup.LayoutParams.WRAP_CONTENT
-        binding.cvParent.layoutParams = layoutParams
-    }
-
-    private fun changeCollapsed() {
-        isResize = false
-        if (isCollapsed) {
-            binding.rootClickMask.visibility = View.GONE
-            expandWindow()
-            bindingLeftBackGesture.root.visibility = View.VISIBLE
-            bindingRightBackGesture.root.visibility = View.VISIBLE
-        } else {
-            binding.rootClickMask.visibility = View.VISIBLE
-            binding.rlBarControllerBottom.visibility = View.GONE
-            binding.rlBarControllerSide.visibility = View.GONE
-            collapseWindow()
-            bindingLeftBackGesture.root.visibility = View.GONE
-            bindingRightBackGesture.root.visibility = View.GONE
-        }
-    }
-
-    private fun expandWindow() {
-        isCollapsed = false
-        binding.background.visibility = View.VISIBLE
-
-        animateResize(
-            binding.appIcon, 40.dpToPx().toInt(), 0, 40.dpToPx().toInt(), 0, context
-        ) {
-            binding.cvappIcon.visibility = View.GONE
-            animateResize(binding.cvBackground, 0, originalWidth, 0, originalHeight, context) {
-                setBackgroundWrapContent()
-                setParentWrapContent()
-                binding.cvappIcon.visibility = View.VISIBLE
-
-                if (config.animationSpeed <= 0f) {
-                    if (orientation == 0) {
-                        binding.rlBarControllerBottom.visibility = View.VISIBLE
-                    } else {
-                        binding.rlBarControllerSide.visibility = View.VISIBLE
-                    }
-                } else {
-                    CoroutineScope(Dispatchers.Main).launch {
-                        delay(200)
-                        if (orientation == 0) {
-                            binding.rlBarControllerBottom.visibility = View.VISIBLE
-                        } else {
-                            binding.rlBarControllerSide.visibility = View.VISIBLE
-                        }
-                    }
-                }
-
-                binding.cvappIcon.visibility = View.GONE
-                isResize = true
-            }
-        }
-    }
-
-    private fun collapseWindow() {
-        isCollapsed = true
-
-        val performCollapse = {
-            animateResize(binding.cvBackground, binding.cvBackground.width, 0, binding.cvBackground.height, 0, context) {
-                binding.cvappIcon.visibility = View.VISIBLE
-                binding.background.visibility = View.GONE
-                animateResize(binding.appIcon, 0, 40.dpToPx().toInt(), 0, 40.dpToPx().toInt(), context)
-                isResize = true
-            }
-        }
-        if (config.animationSpeed <= 0f) {
-            performCollapse()
-        } else {
-            CoroutineScope(Dispatchers.Main).launch {
-                delay(200)
-                performCollapse()
-            }
-        }
-    }
 
     private fun calculateScreenInches(width: Int, height: Int): Float {
         val x = (width / context.resources.displayMetrics.xdpi).pow(2)
@@ -864,67 +645,10 @@ class AppWindow(
         return floor(diagonalPixels / screenSizeInInches).toInt()
     }
 
-    private fun rightResize(ibResize: ImageButton) {
-        ibResize.setOnTouchListener(object : View.OnTouchListener {
-            var beginX = 0F
-            var beginY = 0F
-            var beginWidth = 0
-            var beginHeight = 0
-            var offsetX = 0F
-            var offsetY = 0F
-
-            override fun onTouch(v: View, event: MotionEvent): Boolean {
-                when (event.action) {
-                    MotionEvent.ACTION_DOWN -> {
-                        beginX = event.rawX
-                        beginY = event.rawY
-                        binding.vSizePreviewer.layoutParams.let {
-                            beginWidth = it.width
-                            beginHeight = it.height
-                        }
-                        binding.vSizePreviewer.visibility = View.VISIBLE
-                        binding.cvParent.strokeWidth = 0
-                    }
-                    MotionEvent.ACTION_MOVE -> {
-                        offsetX = event.rawX - beginX
-                        offsetY = event.rawY - beginY
-                        binding.vSizePreviewer.updateLayoutParams {
-                            val targetWidth = beginWidth + offsetX.toInt()
-                            if (targetWidth > 0) width = targetWidth
-                            val targetHeight = beginHeight + offsetY.toInt()
-                            if (targetHeight > 0) height = targetHeight
-                        }
-                    }
-                    MotionEvent.ACTION_UP -> {
-                        binding.vSizePreviewer.post {
-                            surfaceView.updateLayoutParams {
-                                width = binding.vSizePreviewer.width
-                                height = binding.vSizePreviewer.height
-                            }
-                            val targetWidth = binding.vSizePreviewer.width
-                            val targetHeight = binding.vSizePreviewer.height
-                            val targetDpi = calculateDpi(targetWidth, targetHeight, calculateScreenInches(targetWidth, targetHeight)) - config.reduceDPI
-                            YAMFManagerProxy.resizeVirtualDisplay(displayId, targetWidth, targetHeight, targetDpi)
-                        }
-
-                        binding.vSizePreviewer.visibility = View.GONE
-                        moveToTopIfNeed(event)
-                        binding.cvParent.strokeWidth = 2.dpToPx().toInt()
-                    }
-                }
-                return true
-            }
-        })
-    }
-
     fun forwardMotionEvent(event: MotionEvent) {
         if (!isSuperShown) {
-            // Copy the event before handing off to the background channel — the original
-            // MotionEvent is recycled by the framework once onTouch() returns.
             val eventCopy = MotionEvent.obtain(event)
             if (!injectionChannel.trySend(eventCopy).isSuccess) {
-                // Channel full — drop oldest would be better but trySend failing is very rare;
-                // just recycle to avoid leak.
                 eventCopy.recycle()
             }
         }
@@ -932,9 +656,14 @@ class AppWindow(
 
     inner class SurfaceOnTouchListener : View.OnTouchListener {
         override fun onTouch(v: View, event: MotionEvent): Boolean {
-            if (!isMini && !isCollapsed && bindingLeftBackGesture.root.visibility != View.VISIBLE) {
-                bindingLeftBackGesture.root.visibility = View.VISIBLE
-                bindingRightBackGesture.root.visibility = View.VISIBLE
+            if (isMini) {
+                handleSuperBarTouch(event)
+                moveToTopIfNeed(event)
+                return true
+            }
+            if (!isCollapsed && leftBackGesture.visibility != View.VISIBLE) {
+                leftBackGesture.visibility = View.VISIBLE
+                rightBackGesture.visibility = View.VISIBLE
             }
             forwardMotionEvent(event)
             moveToTopIfNeed(event)
@@ -944,8 +673,9 @@ class AppWindow(
 
     inner class SurfaceOnGenericMotionListener : View.OnGenericMotionListener {
         override fun onGenericMotion(v: View, event: MotionEvent): Boolean {
-            bindingLeftBackGesture.root.visibility = View.VISIBLE
-            bindingRightBackGesture.root.visibility = View.VISIBLE
+            if (isMini) return true
+            leftBackGesture.visibility = View.VISIBLE
+            rightBackGesture.visibility = View.VISIBLE
             forwardMotionEvent(event)
             return true
         }
@@ -956,96 +686,125 @@ class AppWindow(
     }
 
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+        if (isResizingLayout || isAnimatingSize || isCollapsed || isMini) return
         newDpi = calculateDpi(width, height, calculateScreenInches(width, height)) - config.reduceDPI
         YAMFManagerProxy.resizeVirtualDisplay(displayId, width, height, newDpi)
     }
 
     override fun surfaceDestroyed(holder: SurfaceHolder) {
+        if (isReordering) return
         YAMFManagerProxy.setWindowSurface(displayId, null)
     }
 
-    private val moveGestureDetector = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
-        var startX = 0
-        var startY = 0
-        var xAnimation: FlingAnimation? = null
-        var yAnimation: FlingAnimation? = null
-        var lastX = 0F
-        var lastY = 0F
-        var last2X = 0F
-        var last2Y = 0F
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+    private var dragStartX = 0
+    private var dragStartY = 0
+    private var downRawX = 0f
+    private var downRawY = 0f
+    private var isDraggingBar = false
+    private var xAnimation: FlingAnimation? = null
+    private var yAnimation: FlingAnimation? = null
+    private var velocityTracker: VelocityTracker? = null
 
-        override fun onDown(e: MotionEvent): Boolean {
-            xAnimation?.cancel()
-            yAnimation?.cancel()
-            val params = binding.root.layoutParams as WindowManager.LayoutParams
-            startX = params.x
-            startY = params.y
-            return true
+    /** Handles tap (super menu / double-tap close / uncollapse) and drag+fling on the window bar. */
+    private fun handleSuperBarTouch(event: MotionEvent) {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                xAnimation?.cancel()
+                yAnimation?.cancel()
+                dragStartX = params.x
+                dragStartY = params.y
+                downRawX = event.rawX
+                downRawY = event.rawY
+                isDraggingBar = false
+                velocityTracker?.recycle()
+                velocityTracker = VelocityTracker.obtain()?.apply {
+                    addScreenEvent(event)
+                }
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val dx = event.rawX - downRawX
+                val dy = event.rawY - downRawY
+                if (!isDraggingBar && (kotlin.math.abs(dx) > touchSlop || kotlin.math.abs(dy) > touchSlop)) {
+                    isDraggingBar = true
+                }
+                if (isDraggingBar) {
+                    params.x = (dragStartX + dx).toInt()
+                    params.y = (dragStartY + dy).toInt()
+                    runCatching { windowManager.updateViewLayout(composeView, params) }
+                }
+                velocityTracker?.addScreenEvent(event)
+            }
+            MotionEvent.ACTION_UP -> {
+                val tracker = velocityTracker
+                velocityTracker = null
+                if (isDraggingBar) {
+                    isDraggingBar = false
+                    if (tracker != null && event.source != InputDevice.SOURCE_MOUSE) {
+                        tracker.addScreenEvent(event)
+                        tracker.computeCurrentVelocity(1000)
+                        startFling(tracker.xVelocity, tracker.yVelocity)
+                    }
+                } else {
+                    if (isCollapsed) {
+                        isCollapsed = false
+                        leftBackGesture.visibility = View.VISIBLE
+                        rightBackGesture.visibility = View.VISIBLE
+                        updateWindowLayoutSize()
+                    } else if (isMini) {
+                        restoreMini()
+                    } else {
+                        handleSuperClick()
+                    }
+                }
+                tracker?.recycle()
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                isDraggingBar = false
+                velocityTracker?.recycle()
+                velocityTracker = null
+            }
         }
+    }
 
-        override fun onScroll(
-            e1: MotionEvent?,
-            e2: MotionEvent,
-            distanceX: Float,
-            distanceY: Float
-        ): Boolean {
-            e1 ?: return false
-            val params = binding.root.layoutParams as WindowManager.LayoutParams
-            params.x = (startX + (e2.rawX - e1.rawX)).toInt()
-            params.y = (startY + (e2.rawY - e1.rawY)).toInt()
-            windowManager.updateViewLayout(binding.root, params)
-            last2X = lastX
-            last2Y = lastY
-            lastX = e2.rawX
-            lastY = e2.rawY
-            return true
-        }
+    private fun VelocityTracker.addScreenEvent(event: MotionEvent) {
+        val copy = MotionEvent.obtain(event)
+        copy.setLocation(event.rawX, event.rawY)
+        addMovement(copy)
+        copy.recycle()
+    }
 
-        override fun onFling(
-            e1: MotionEvent?,
-            e2: MotionEvent,
-            velocityX: Float,
-            velocityY: Float
-        ): Boolean {
-            e1 ?: return false
-            if (e1.source == InputDevice.SOURCE_MOUSE) return false
-            val params = binding.root.layoutParams as WindowManager.LayoutParams
-
+    private fun startFling(velocityX: Float, velocityY: Float) {
+        val minVelocity = ViewConfiguration.get(context).scaledMinimumFlingVelocity.toFloat()
+        if (kotlin.math.abs(velocityX) > minVelocity) {
             runCatching {
-                if (sign(velocityX) != sign(e2.rawX - last2X)) return@runCatching
                 val displayWidth = context.resources.displayMetrics.widthPixels.toFloat()
                 xAnimation = flingAnimationOf({
                     params.x = it.toInt()
-                    windowManager.updateViewLayout(binding.root, params)
+                    runCatching { windowManager.updateViewLayout(composeView, params) }
                 }, {
                     params.x.toFloat()
                 })
                     .setStartVelocity(velocityX)
                     .setMinValue(0F)
-                    .setMaxValue(displayWidth - binding.root.width)
+                    .setMaxValue((displayWidth - composeView.width).coerceAtLeast(0f))
                 xAnimation?.start()
             }
+        }
+        if (kotlin.math.abs(velocityY) > minVelocity) {
             runCatching {
-                if (sign(velocityY) != sign(e2.rawY - last2Y)) return@runCatching
                 val displayHeight = context.resources.displayMetrics.heightPixels.toFloat()
                 yAnimation = flingAnimationOf({
                     params.y = it.toInt()
-                    windowManager.updateViewLayout(binding.root, params)
+                    runCatching { windowManager.updateViewLayout(composeView, params) }
                 }, {
                     params.y.toFloat()
                 })
                     .setStartVelocity(velocityY)
                     .setMinValue(0F)
-                    .setMaxValue(displayHeight - binding.root.height)
+                    .setMaxValue((displayHeight - composeView.height).coerceAtLeast(0f))
                 yAnimation?.start()
             }
-            return true
         }
-
-        override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
-            if (isMini && !isCollapsed) changeMini()
-            else if (!isMini && isCollapsed) changeCollapsed()
-            return true
-        }
-    })
+    }
 }

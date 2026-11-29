@@ -5,29 +5,40 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
 import android.content.Intent
-import android.content.pm.ServiceInfo
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
-import android.os.Build
 import android.os.IBinder
 import android.util.Log
 import android.view.Display
 import android.view.Gravity
-import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.Surface
 import android.view.WindowManager
 import androidx.appcompat.view.ContextThemeWrapper
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationCompat
-import androidx.core.graphics.toColorInt
+import com.mja.reyamf.xposed.utils.dpToPx
+import kotlin.math.abs
 import com.juanarton.batterysense.batterymonitorservice.ServiceState
 import com.juanarton.batterysense.batterymonitorservice.setServiceState
 import com.mja.reyamf.R
 import com.mja.reyamf.common.gson
-import com.mja.reyamf.databinding.SidebarLayoutBinding
+import com.mja.reyamf.common.runMain
 import com.mja.reyamf.manager.services.YAMFManagerProxy
 import com.mja.reyamf.manager.sidebar.SidebarMenuService.Companion.SERVICE_NOTIFICATION_ID
 import com.mja.reyamf.manager.sidebar.SidebarMenuService.Companion.SERVICE_NOTIF_CHANNEL_ID
+import com.mja.reyamf.manager.utils.OverlayLifecycleOwner
 import com.mja.reyamf.xposed.utils.vibratePhone
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -38,25 +49,35 @@ import com.mja.reyamf.common.model.Config as YAMFConfig
 
 class SidebarService : Service() {
 
+    companion object {
+        @Volatile
+        private var instance: SidebarService? = null
+
+        /** Keeps the sidebar pill above AppWindow's edge back-gesture overlays. */
+        fun bringToFront() {
+            val service = instance ?: return
+            runMain {
+                service.bringOverlayToFront()
+            }
+        }
+    }
+
     lateinit var config: YAMFConfig
-    private lateinit var binding: SidebarLayoutBinding
-    private lateinit var params : WindowManager.LayoutParams
+    private lateinit var composeView: ComposeView
+    private var lifecycleOwner: OverlayLifecycleOwner? = null
+    private lateinit var params: WindowManager.LayoutParams
     private lateinit var windowManager: WindowManager
     private var isServiceRunning = false
 
     private var initialX: Int = 0
     private var initialY: Int = 0
-    private var initialTouchX: Float = 0.toFloat()
-    private var initialTouchY: Float = 0.toFloat()
+    private var initialTouchX: Float = 0f
+    private var initialTouchY: Float = 0f
     private var job: Job? = null
     private var movable = false
     private var swipeX = 0
 
-    var userId = 0
     private var orientation = 0
-    private var isShown = false
-
-    private var colorString = "#FFFFFF"
 
     override fun onBind(intent: Intent): IBinder? {
         return null
@@ -71,11 +92,17 @@ class SidebarService : Service() {
         }
     }
 
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (!isServiceRunning) {
+            isServiceRunning = true
+            initSidebar()
+        }
+        return START_STICKY
+    }
+
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
     private fun initSidebar() {
         val themedContext = ContextThemeWrapper(this, R.style.Theme_Reyamf)
-        val inflater = LayoutInflater.from(themedContext)
-        binding = SidebarLayoutBinding.inflate(inflater)
-
         config = gson.fromJson(YAMFManagerProxy.configJson, YAMFConfig::class.java)
 
         params = WindowManager.LayoutParams(
@@ -84,16 +111,11 @@ class SidebarService : Service() {
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
             PixelFormat.TRANSLUCENT
-        )
-
-        params.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-
-        params.gravity = Gravity.NO_GRAVITY
-
-        windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
-        windowManager.addView(binding.root, params)
-
-        params.x = if (config.sidebarPosition) 100000 else -100000
+        ).apply {
+            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            gravity = Gravity.NO_GRAVITY
+            x = if (config.sidebarPosition) 100000 else -100000
+        }
 
         val displayManager = getSystemService(DISPLAY_SERVICE) as DisplayManager
         val display = displayManager.getDisplay(Display.DEFAULT_DISPLAY)
@@ -110,106 +132,100 @@ class SidebarService : Service() {
             else -> 0
         }
 
-        colorString = if (config.sidebarTransparency == 100) {
-            "#AAAAAA"
-        } else {
-            val alpha = (config.sidebarTransparency * 255 / 100)
-            val alphaHex = String.format("%02X", alpha)
-            "#${alphaHex}AAAAAA"
+        windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+
+        val pillAlpha = if (config.sidebarTransparency == 100) 0xFF else
+            (config.sidebarTransparency * 255 / 100)
+        val pillColor = android.graphics.Color.argb(pillAlpha, 0xAA, 0xAA, 0xAA)
+
+        val isRight = config.sidebarPosition
+        val owner = OverlayLifecycleOwner()
+        lifecycleOwner = owner
+        composeView = ComposeView(themedContext).apply {
+            owner.attachTo(this)
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnLifecycleDestroyed(owner))
+            setOnTouchListener { _, event ->
+                handleTouchEvent(event)
+            }
+            setContent {
+                Box(
+                    modifier = Modifier.size(width = 25.dp, height = 75.dp),
+                    contentAlignment = if (isRight) Alignment.CenterEnd else Alignment.CenterStart
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .padding(
+                                start = if (!isRight) 5.dp else 0.dp,
+                                end = if (isRight) 5.dp else 0.dp
+                            )
+                            .size(width = 3.5.dp, height = 75.dp)
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(Color(pillColor))
+                    )
+                }
+            }
         }
 
-        handleSidebar()
+        windowManager.addView(composeView, params)
+        instance = this
 
-        setServiceState(this, ServiceState.STARTED)
-//        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-//            // Android 14 / API 34 ke atas, wajib serviceType
-//            startForeground(
-//                SERVICE_NOTIFICATION_ID,
-//                createNotification(),
-//                ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED
-//            )
-//        } else {
-//            // Android 13 ke bawah, cukup notification saja
-//            startForeground(
-//                SERVICE_NOTIFICATION_ID,
-//                createNotification()
-//            )
-//        }
+        composeView.post {
+            windowManager.updateViewLayout(composeView, params)
+        }
+
+        composeView.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            val currentDisplay = displayManager.getDisplay(Display.DEFAULT_DISPLAY)
+            val currentRotation = currentDisplay?.rotation ?: Surface.ROTATION_0
+            val newOrientation = when (currentRotation) {
+                Surface.ROTATION_90, Surface.ROTATION_270 -> 1
+                else -> 0
+            }
+            val targetY = if (newOrientation == 0) config.portraitY else config.landscapeY
+            if (orientation != newOrientation || params.y != targetY) {
+                orientation = newOrientation
+                params.y = targetY
+                runCatching { windowManager.updateViewLayout(composeView, params) }
+            }
+        }
     }
 
-    private fun handleSidebar() {
-        binding.clickMask.setOnTouchListener { v, event ->
-            when (event.action) {
-                MotionEvent.ACTION_DOWN -> {
-                    storeTouchs(event)
-                    true
-                }
-
-                MotionEvent.ACTION_MOVE -> {
-                    moveSidebar(event)
-                    true
-                }
-
-                MotionEvent.ACTION_UP -> {
-                    openApp(event)
-                    v.performClick()
-                    true
-                }
-
-                else -> false
+    private fun handleTouchEvent(event: MotionEvent): Boolean {
+        return when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                storeTouchs(event)
+                true
             }
-        }
-
-        binding.rootSidebar.post {
-            binding.cvSideBar.setCardBackgroundColor(colorString.toColorInt())
-            if (config.sidebarPosition) {
-                binding.rootSidebar.scaleX = -1f
-            } else {
-                binding.rootSidebar.scaleX = 1f
+            MotionEvent.ACTION_MOVE -> {
+                moveSidebar(event)
+                true
             }
-        }
-
-        binding.root.addOnLayoutChangeListener {  _, _, _, _, _, _, _, _, _ ->
-            var newOrientation = 0
-            val displayManager = getSystemService(DISPLAY_SERVICE) as DisplayManager
-            val display = displayManager.getDisplay(Display.DEFAULT_DISPLAY)
-            val rotation = display?.rotation ?: Surface.ROTATION_0
-
-            when (rotation) {
-                Surface.ROTATION_0, Surface.ROTATION_180 -> {
-                    params.y = config.portraitY
-                    windowManager.updateViewLayout(binding.root, params)
-                    newOrientation = 0
-                }
-                Surface.ROTATION_90, Surface.ROTATION_270 -> {
-                    params.y = config.landscapeY
-                    windowManager.updateViewLayout(binding.root, params)
-                    newOrientation = 1
-                }
+            MotionEvent.ACTION_UP -> {
+                openApp(event)
+                true
             }
-
-
-            if (orientation != newOrientation) {
-                orientation = newOrientation
+            MotionEvent.ACTION_CANCEL -> {
+                job?.cancel()
+                movable = false
+                true
             }
+            else -> false
         }
     }
 
     private fun openApp(event: MotionEvent): Boolean {
         job?.cancel()
+        val wasMovable = movable
         movable = false
-        if (initialTouchY == event.rawY) {
+        val isRight = config.sidebarPosition
+        val deltaY = abs(event.rawY - initialTouchY)
+        val deltaX = if (isRight) (initialTouchX - event.rawX) else (event.rawX - initialTouchX)
+        val totalDelta = abs(event.rawX - initialTouchX) + deltaY
+        val isTap = (!wasMovable && deltaY < 20.dpToPx()) || totalDelta < 15.dpToPx()
+        val isSwipeIn = deltaX > 30.dpToPx()
+        if (isTap || isSwipeIn) {
             vibratePhone(this)
             startService(Intent(this, SidebarMenuService::class.java))
             stopService()
-            isShown = false
-        }
-
-        if (swipeX > 200) {
-            vibratePhone(this)
-            startService(Intent(this, SidebarMenuService::class.java))
-            stopService()
-            isShown = false
             swipeX = 0
         }
         return true
@@ -220,7 +236,7 @@ class SidebarService : Service() {
         params.y = initialY + (event.rawY - initialTouchY).toInt()
 
         if (movable) {
-            windowManager.updateViewLayout(binding.root, params)
+            windowManager.updateViewLayout(composeView, params)
 
             val displayManager = getSystemService(DISPLAY_SERVICE) as DisplayManager
             val display = displayManager.getDisplay(Display.DEFAULT_DISPLAY)
@@ -241,13 +257,12 @@ class SidebarService : Service() {
         return true
     }
 
-
     private fun storeTouchs(event: MotionEvent): Boolean {
         startCounter()
         initialX = params.x
         initialY = params.y
-        initialTouchX = (event.rawX)
-        initialTouchY = (event.rawY)
+        initialTouchX = event.rawX
+        initialTouchY = event.rawY
         return true
     }
 
@@ -275,14 +290,37 @@ class SidebarService : Service() {
             .build()
     }
 
+    private fun bringOverlayToFront() {
+        if (!isServiceRunning || !::composeView.isInitialized || !composeView.isAttachedToWindow) return
+        runCatching {
+            windowManager.removeViewImmediate(composeView)
+            windowManager.addView(composeView, params)
+        }
+    }
+
     private fun stopService() {
+        if (instance === this) instance = null
+        isServiceRunning = false
         try {
-            windowManager.removeView(binding.root)
+            windowManager.removeView(composeView)
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
         } catch (e: Exception) {
-            Log.d("reYAMF", "Sidebar killed")
+            Log.d("reYAMF", "Sidebar killed: ${e.message}")
         }
+        lifecycleOwner?.destroy()
+        lifecycleOwner = null
         setServiceState(this, ServiceState.STOPPED)
+    }
+
+    override fun onDestroy() {
+        if (instance === this) instance = null
+        isServiceRunning = false
+        try {
+            windowManager.removeView(composeView)
+        } catch (_: Exception) {}
+        lifecycleOwner?.destroy()
+        lifecycleOwner = null
+        super.onDestroy()
     }
 }

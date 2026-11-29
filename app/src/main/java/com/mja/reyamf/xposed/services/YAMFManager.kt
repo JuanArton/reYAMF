@@ -71,7 +71,8 @@ import kotlin.math.sqrt
 class VirtualDisplaySession(
     val displayId: Int,
     val virtualDisplay: VirtualDisplay,
-    val rotationWatcher: IRotationWatcher.Stub
+    val rotationWatcher: IRotationWatcher.Stub,
+    val createdAt: Long = System.currentTimeMillis()
 ) {
     fun release() {
         runCatching { Instances.iWindowManager.removeRotationWatcher(rotationWatcher) }
@@ -215,6 +216,11 @@ object YAMFManager : IYAMFManager.Stub() {
 
     private fun handleTaskEnded(displayId: Int, endedTaskId: Int, source: String) {
         if (endedTaskId >= 0) taskDisplayMap.remove(endedTaskId)
+        val session = sessions[displayId]
+        if (pendingStartCmds.containsKey(displayId) || (session != null && System.currentTimeMillis() - session.createdAt < 2500L)) {
+            log(TAG, "$source display=$displayId taskId=$endedTaskId ignored (startup in progress)")
+            return
+        }
         val token = Binder.clearCallingIdentity()
         val remaining = try {
             runCatching {
@@ -592,6 +598,13 @@ object YAMFManager : IYAMFManager.Stub() {
     override fun createWindowUserspace(appInfo: AppInfo?) {
         runMain {
             appInfo?.let {
+                val pkg = it.activityInfo.packageName
+                val existingDisplayId = findDisplayIdForPackage(pkg)
+                if (existingDisplayId != null && sessions.containsKey(existingDisplayId)) {
+                    log(TAG, "createWindowUserspace: $pkg already active on display $existingDisplayId, bringing to front")
+                    moveToTop(existingDisplayId)
+                    return@runMain
+                }
                 createWindow(StartCmd(it.activityInfo.componentName, it.userId))
             }
         }
