@@ -69,6 +69,9 @@ import kotlin.math.floor
 import kotlin.math.pow
 import kotlin.math.sqrt
 
+/** One package running as one Android user. User 0 and user 10 are different apps. */
+data class DisplayApp(val packageName: String, val userId: Int)
+
 class VirtualDisplaySession(
     val displayId: Int,
     val virtualDisplay: VirtualDisplay,
@@ -111,10 +114,11 @@ object YAMFManager : IYAMFManager.Stub() {
     private var sharedTaskStackListener: android.app.ITaskStackListener? = null
 
     /**
-     * Maps displayId → set of package names currently visible/active on that reYAMF virtual display.
-     * Used by ActivityStarterHook to decide whether a launch should be redirected.
+     * Maps displayId → packages currently on that reYAMF virtual display, including the user.
+     * ActivityStarterHook redirects a launch only when the same package and the same user
+     * are already on a window. User 0 and user 10 of one app stay in separate windows.
      */
-    val displayPackages = ConcurrentHashMap<Int, MutableSet<String>>()
+    val displayPackages = ConcurrentHashMap<Int, MutableSet<DisplayApp>>()
 
     /** Maps taskId → virtual displayId so onTaskRemoved(int taskId) can clean up dead sessions. */
     private val taskDisplayMap = ConcurrentHashMap<Int, Int>()
@@ -271,27 +275,27 @@ object YAMFManager : IYAMFManager.Stub() {
     }
 
     /**
-     * Returns the reYAMF virtual display ID on which [packageName] is currently active,
-     * or null if the package is not running in any reYAMF window.
+     * Returns the reYAMF virtual display where [packageName] is running as [userId],
+     * or null when that user does not already have the package in a window.
      *
      * First checks the in-memory [displayPackages] cache (populated by notifyTaskUpdated).
      * If not found there, falls back to scanning all root tasks on each active display via ATMS.
      */
-    fun findDisplayIdForPackage(packageName: String): Int? {
-        // 1. Fast path: in-memory cache (only for still-active sessions)
+    fun findDisplayIdForPackage(packageName: String, userId: Int): Int? {
+        val wanted = DisplayApp(packageName, userId)
         for ((displayId, packages) in displayPackages) {
-            if (sessions.containsKey(displayId) && packageName in packages) return displayId
+            if (sessions.containsKey(displayId) && wanted in packages) return displayId
         }
-        // 2. Slow path: query ATMS for each active display under system_server identity
         val token = Binder.clearCallingIdentity()
         try {
             for (displayId in sessions.keys) {
                 runCatching {
                     Instances.activityTaskManager.getAllRootTaskInfosOnDisplay(displayId).forEach { task ->
+                        if (task.getObjectAs<Int>("userId") != userId) return@forEach
                         val topPkg = task.topActivity?.packageName
                         val basePkg = task.baseActivity?.packageName
                         if (topPkg == packageName || basePkg == packageName) {
-                            displayPackages.getOrPut(displayId) { ConcurrentHashMap.newKeySet() }.add(packageName)
+                            displayPackages.getOrPut(displayId) { ConcurrentHashMap.newKeySet() }.add(wanted)
                             return displayId
                         }
                     }
@@ -441,13 +445,13 @@ object YAMFManager : IYAMFManager.Stub() {
                 val pkgsOnDisplay = displayPackages.getOrPut(displayId) {
                     ConcurrentHashMap.newKeySet()
                 }
-                // Collect all known packages for this task
+                val taskUserId = taskInfo.getObjectAs<Int>("userId")
                 val added = listOfNotNull(
                     packageName,
                     taskInfo.topActivity?.packageName,
                     taskInfo.baseActivity?.packageName
-                )
-                added.forEach { pkg -> pkgsOnDisplay.add(pkg) }
+                ).map { DisplayApp(it, taskUserId) }
+                added.forEach { pkgsOnDisplay.add(it) }
                 log(TAG, "notifyTaskUpdated display=$displayId taskId=${taskInfo.taskId} added=$added tracked=$pkgsOnDisplay")
 
                 val bundle = Bundle().apply {
@@ -600,9 +604,9 @@ object YAMFManager : IYAMFManager.Stub() {
         runMain {
             appInfo?.let {
                 val pkg = it.activityInfo.packageName
-                val existingDisplayId = findDisplayIdForPackage(pkg)
+                val existingDisplayId = findDisplayIdForPackage(pkg, it.userId)
                 if (existingDisplayId != null && sessions.containsKey(existingDisplayId)) {
-                    log(TAG, "createWindowUserspace: $pkg already active on display $existingDisplayId, bringing to front")
+                    log(TAG, "createWindowUserspace: $pkg user=${it.userId} already active on display $existingDisplayId, bringing to front")
                     moveToTop(existingDisplayId)
                     return@runMain
                 }
@@ -755,12 +759,15 @@ object YAMFManager : IYAMFManager.Stub() {
                     cmd.startAuto(displayId)
                     // Eagerly seed displayPackages with the starting package or tasks on displayId
                     val pkgs = displayPackages.getOrPut(displayId) { ConcurrentHashMap.newKeySet() }
-                    cmd.componentName?.packageName?.let { pkgs.add(it) }
+                    val cmdUserId = cmd.userId
+                    if (cmdUserId != null) {
+                        cmd.componentName?.packageName?.let { pkgs.add(DisplayApp(it, cmdUserId)) }
+                    }
                     runCatching {
                         Instances.activityTaskManager.getAllRootTaskInfosOnDisplay(displayId).forEach { task ->
                             taskDisplayMap[task.taskId] = displayId
-                            task.topActivity?.packageName?.let { pkgs.add(it) }
-                            task.baseActivity?.packageName?.let { pkgs.add(it) }
+                            task.topActivity?.packageName?.let { pkgs.add(DisplayApp(it, task.getObjectAs("userId"))) }
+                            task.baseActivity?.packageName?.let { pkgs.add(DisplayApp(it, task.getObjectAs("userId"))) }
                         }
                     }
                     log(TAG, "setWindowSurface display=$displayId seeded packages=$pkgs (cmd=$cmd)")

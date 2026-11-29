@@ -30,8 +30,8 @@ import de.robv.android.xposed.XposedHelpers
  * Strategy: hookBefore ActivityStarter.execute():
  *   • Inspects mRequest BEFORE execution (note: afterHookedMethod cannot be used reliably
  *     because ActivityStarter.finally { onExecutionComplete() } resets mRequest to nulls).
- *   • When the target package matches an active reYAMF virtual display and isn't already
- *     targeting that display, ABORTS/KILLS the original launch (`param.result = START_ABORTED`)
+ *   • When the target package AND user match an active reYAMF virtual display and the launch
+ *     isn't already targeting that display, ABORTS/KILLS the original launch (`param.result = START_ABORTED`)
  *     and relaunches the cloned Intent directly targeting `launchDisplayId = targetDisplayId`.
  *   • Uses a ThreadLocal [relaunching] flag so our synchronous relaunch passes through untouched.
  */
@@ -224,9 +224,9 @@ object ActivityStarterHook {
             return
         }
 
-        val targetDisplayId = YAMFManager.findDisplayIdForPackage(targetPackage)
+        val targetDisplayId = YAMFManager.findDisplayIdForPackage(targetPackage, userId)
         if (targetDisplayId == null) {
-            log(TAG, "No match: $targetPackage is not active in any reYAMF window")
+            log(TAG, "No match: $targetPackage user=$userId is not active in any reYAMF window")
             return
         }
 
