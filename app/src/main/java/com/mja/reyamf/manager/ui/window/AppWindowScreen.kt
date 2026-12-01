@@ -13,8 +13,6 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -52,7 +50,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -70,6 +67,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.mja.reyamf.R
 
+/** Tint drawn over the blurred content behind the window menu. */
+private const val MENU_SCRIM_ALPHA = 0.45f
+
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun AppWindowScreen(
@@ -79,6 +79,7 @@ fun AppWindowScreen(
     isSuperShown: Boolean,
     isClosing: Boolean,
     blurBitmap: Bitmap?,
+    gpuBlur: Boolean = false,
     taskIcon: Bitmap?,
     windowWidthDp: Dp,
     windowHeightDp: Dp,
@@ -94,8 +95,6 @@ fun AppWindowScreen(
     onResizeStart: () -> Unit = {},
     onResizeDelta: (Float, Float) -> Unit,
     onResizeEnd: () -> Unit,
-    // Second value is true when the event is inside the three-dot button.
-    // Only that button opens the window menu; the rest of the bar is a drag handle.
     onSuperTouch: (MotionEvent, Boolean) -> Boolean
 ) {
     var isOpening by remember { mutableStateOf(true) }
@@ -216,92 +215,89 @@ fun AppWindowScreen(
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                             elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
                         ) {
-                        if (orientation == 0) {
-                            // Portrait: Display on top, bottom bar below
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                DisplayContainer(
-                                    surfaceView = surfaceView,
-                                    widthDp = currentWidth,
-                                    heightDp = currentHeight,
-                                    isMini = isMini,
-                                    isSuperShown = isSuperShown,
-                                    blurBitmap = blurBitmap,
-                                    cornerRadiusDp = cornerRadiusDp,
-                                    onCloseSuper = onCloseSuper,
-                                    onMinimize = onMinimize,
-                                    onFullscreen = onFullscreen,
-                                    onCollapse = onCollapse,
-                                    onClose = onClose
-                                )
+                            if (orientation == 0) {
+                                // Portrait: Display on top, bottom bar below
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    DisplayContainer(
+                                        surfaceView = surfaceView,
+                                        widthDp = currentWidth,
+                                        heightDp = currentHeight,
+                                        isMini = isMini,
+                                        isSuperShown = isSuperShown,
+                                        blurBitmap = blurBitmap,
+                                        gpuBlur = gpuBlur,
+                                        cornerRadiusDp = cornerRadiusDp,
+                                        onCloseSuper = onCloseSuper,
+                                        onMinimize = onMinimize,
+                                        onFullscreen = onFullscreen,
+                                        onCollapse = onCollapse,
+                                        onClose = onClose
+                                    )
 
-                                // Bottom bar (normal mode only). One hit target: a tap opens the
-                                // menu only inside the centered dots; the rest of the strip
-                                // is the drag handle (double-tap closes).
-                                if (!isMini) {
-                                    Box(
-                                        modifier = Modifier
-                                            .width(currentWidth)
-                                            .height(25.dp)
-                                            .background(MaterialTheme.colorScheme.surface)
-                                            .pointerInteropFilter { event ->
-                                                onSuperTouch(event, event.hitsMenuButton(portrait = true))
-                                            },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            painter = painterResource(R.drawable.three_dot_horiz),
-                                            contentDescription = "Window controls",
-                                            modifier = Modifier.size(28.dp),
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
+                                    if (!isMini) {
+                                        Box(
+                                            modifier = Modifier
+                                                .width(currentWidth)
+                                                .height(25.dp)
+                                                .background(MaterialTheme.colorScheme.surface)
+                                                .pointerInteropFilter { event ->
+                                                    onSuperTouch(event, event.hitsMenuButton(portrait = true))
+                                                },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                painter = painterResource(R.drawable.three_dot_horiz),
+                                                contentDescription = "Window controls",
+                                                modifier = Modifier.size(28.dp),
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+                            } else {
+                                // Landscape: Display on left, side bar on right
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    DisplayContainer(
+                                        surfaceView = surfaceView,
+                                        widthDp = currentWidth,
+                                        heightDp = currentHeight,
+                                        isMini = isMini,
+                                        isSuperShown = isSuperShown,
+                                        blurBitmap = blurBitmap,
+                                        gpuBlur = gpuBlur,
+                                        cornerRadiusDp = cornerRadiusDp,
+                                        onCloseSuper = onCloseSuper,
+                                        onMinimize = onMinimize,
+                                        onFullscreen = onFullscreen,
+                                        onCollapse = onCollapse,
+                                        onClose = onClose
+                                    )
+
+                                    if (!isMini) {
+                                        Box(
+                                            modifier = Modifier
+                                                .width(25.dp)
+                                                .height(currentHeight)
+                                                .background(MaterialTheme.colorScheme.surface)
+                                                .pointerInteropFilter { event ->
+                                                    onSuperTouch(event, event.hitsMenuButton(portrait = false))
+                                                },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                painter = painterResource(R.drawable.three_dot_horiz),
+                                                contentDescription = "Window controls",
+                                                modifier = Modifier.size(28.dp),
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
                                     }
                                 }
                             }
-                        } else {
-                            // Landscape: Display on left, side bar on right
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                DisplayContainer(
-                                    surfaceView = surfaceView,
-                                    widthDp = currentWidth,
-                                    heightDp = currentHeight,
-                                    isMini = isMini,
-                                    isSuperShown = isSuperShown,
-                                    blurBitmap = blurBitmap,
-                                    cornerRadiusDp = cornerRadiusDp,
-                                    onCloseSuper = onCloseSuper,
-                                    onMinimize = onMinimize,
-                                    onFullscreen = onFullscreen,
-                                    onCollapse = onCollapse,
-                                    onClose = onClose
-                                )
-
-                                // Side bar (normal mode only). Same rule as the portrait bar:
-                                // only the centered dots open the menu.
-                                if (!isMini) {
-                                    Box(
-                                        modifier = Modifier
-                                            .width(25.dp)
-                                            .height(currentHeight)
-                                            .background(MaterialTheme.colorScheme.surface)
-                                            .pointerInteropFilter { event ->
-                                                onSuperTouch(event, event.hitsMenuButton(portrait = false))
-                                            },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            painter = painterResource(R.drawable.three_dot_horiz),
-                                            contentDescription = "Window controls",
-                                            modifier = Modifier.size(28.dp),
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                            }
-                        }
                         }
                     }
 
@@ -353,6 +349,7 @@ private fun DisplayContainer(
     isMini: Boolean,
     isSuperShown: Boolean,
     blurBitmap: Bitmap?,
+    gpuBlur: Boolean,
     cornerRadiusDp: Dp,
     onCloseSuper: () -> Unit,
     onMinimize: () -> Unit,
@@ -376,11 +373,12 @@ private fun DisplayContainer(
         // Super Menu Overlay
         AnimatedVisibility(
             visible = isSuperShown,
-            enter = fadeIn(tween(200)) + scaleIn(tween(200), initialScale = 0.9f),
-            exit = fadeOut(tween(150)) + scaleOut(tween(150), targetScale = 0.9f)
+            enter = fadeIn(tween(200)),
+            exit = fadeOut(tween(150))
         ) {
             SuperMenuOverlay(
                 blurBitmap = blurBitmap,
+                gpuBlur = gpuBlur,
                 onCloseSuper = onCloseSuper,
                 onMinimize = onMinimize,
                 onFullscreen = onFullscreen,
@@ -394,6 +392,7 @@ private fun DisplayContainer(
 @Composable
 private fun SuperMenuOverlay(
     blurBitmap: Bitmap?,
+    gpuBlur: Boolean,
     onCloseSuper: () -> Unit,
     onMinimize: () -> Unit,
     onFullscreen: () -> Unit,
@@ -401,26 +400,38 @@ private fun SuperMenuOverlay(
     onClose: () -> Unit
 ) {
     Box(modifier = Modifier.fillMaxSize()) {
-        if (blurBitmap != null) {
-            Image(
-                bitmap = remember(blurBitmap) { blurBitmap.asImageBitmap() },
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .blur(25.dp)
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.75f))
-            )
-        } else {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.surface)
-            )
+        when {
+            // CPU fallback: Compose draws the softened snapshot, then tints it.
+            blurBitmap != null -> {
+                Image(
+                    bitmap = remember(blurBitmap) { blurBitmap.asImageBitmap() },
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.surface.copy(alpha = MENU_SCRIM_ALPHA))
+                )
+            }
+            // GPU path: the live surface underneath is already blurred by RenderEffect,
+            // so only tint it. An opaque box here would hide the blur entirely.
+            gpuBlur -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.surface.copy(alpha = MENU_SCRIM_ALPHA))
+                )
+            }
+            // No blur available (e.g. SurfaceView): solid backdrop for legibility.
+            else -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.surface)
+                )
+            }
         }
 
         // Top-right close button
