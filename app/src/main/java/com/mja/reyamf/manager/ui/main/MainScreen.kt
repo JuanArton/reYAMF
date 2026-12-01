@@ -40,12 +40,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mja.reyamf.BuildConfig
 import com.mja.reyamf.R
 import com.mja.reyamf.common.model.Config
@@ -59,16 +59,11 @@ enum class ActivationStatus {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MainScreen(
-    status: ActivationStatus,
-    versionText: String,
-    openCount: Int,
-    config: Config,
-    onConfigChange: (Config) -> Unit,
-    onLaunchSidebar: () -> Unit,
-    onSidebarPositionChanged: () -> Unit,
-    onSidebarTransparencyChanged: (Int) -> Unit,
+    viewModel: MainViewModel,
     onMenuAction: (Int) -> Unit
 ) {
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val status = uiState.status
     var menuExpanded by remember { mutableStateOf(false) }
     var showRebootDialog by remember { mutableStateOf(false) }
 
@@ -142,10 +137,9 @@ fun MainScreen(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Status Card
             StatusCard(
                 status = status,
-                versionText = versionText,
+                versionText = uiState.versionText,
                 onClick = {
                     if (status == ActivationStatus.NEED_REBOOT) {
                         showRebootDialog = true
@@ -154,16 +148,11 @@ fun MainScreen(
             )
 
             if (status != ActivationStatus.NOT_ACTIVATED) {
-                // Info Card
-                InfoCard(openCount = openCount)
+                InfoCard(openCount = uiState.openCount)
 
-                // Sidebar Card
                 SidebarCard(
-                    config = config,
-                    onConfigChange = onConfigChange,
-                    onLaunchSidebar = onLaunchSidebar,
-                    onSidebarPositionChanged = onSidebarPositionChanged,
-                    onSidebarTransparencyChanged = onSidebarTransparencyChanged
+                    config = uiState.config,
+                    viewModel = viewModel
                 )
             }
 
@@ -287,15 +276,11 @@ private fun InfoCard(openCount: Int) {
 @Composable
 private fun SidebarCard(
     config: Config,
-    onConfigChange: (Config) -> Unit,
-    onLaunchSidebar: () -> Unit,
-    onSidebarPositionChanged: () -> Unit,
-    onSidebarTransparencyChanged: (Int) -> Unit
+    viewModel: MainViewModel
 ) {
-    var enableSidebar by remember(config.enableSidebar) { mutableStateOf(config.enableSidebar) }
-    var launchAtBoot by remember(config.launchSideBarAtBoot) { mutableStateOf(config.launchSideBarAtBoot) }
-    var sidebarPosition by remember(config.sidebarPosition) { mutableStateOf(config.sidebarPosition) }
-    var transparency by remember(config.sidebarTransparency) { mutableFloatStateOf(config.sidebarTransparency.toFloat()) }
+    var transparency by remember(config.sidebarTransparency) {
+        mutableFloatStateOf(config.sidebarTransparency.toFloat())
+    }
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -318,16 +303,12 @@ private fun SidebarCard(
                     fontSize = 16.sp
                 )
                 Switch(
-                    checked = enableSidebar,
-                    onCheckedChange = { isChecked ->
-                        enableSidebar = isChecked
-                        config.enableSidebar = isChecked
-                        onConfigChange(config)
-                    }
+                    checked = config.enableSidebar,
+                    onCheckedChange = viewModel::setEnableSidebar
                 )
             }
 
-            AnimatedVisibility(visible = enableSidebar) {
+            AnimatedVisibility(visible = config.enableSidebar) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -336,12 +317,8 @@ private fun SidebarCard(
                     ) {
                         Text(stringResource(R.string.launch_at_startup))
                         Switch(
-                            checked = launchAtBoot,
-                            onCheckedChange = { isChecked ->
-                                launchAtBoot = isChecked
-                                config.launchSideBarAtBoot = isChecked
-                                onConfigChange(config)
-                            }
+                            checked = config.launchSideBarAtBoot,
+                            onCheckedChange = viewModel::setLaunchSidebarAtBoot
                         )
                     }
 
@@ -352,18 +329,13 @@ private fun SidebarCard(
                     ) {
                         Text(stringResource(R.string.sidebar_position))
                         Switch(
-                            checked = sidebarPosition,
-                            onCheckedChange = { isChecked ->
-                                sidebarPosition = isChecked
-                                config.sidebarPosition = isChecked
-                                onConfigChange(config)
-                                onSidebarPositionChanged()
-                            }
+                            checked = config.sidebarPosition,
+                            onCheckedChange = viewModel::setSidebarPosition
                         )
                     }
 
                     Button(
-                        onClick = onLaunchSidebar,
+                        onClick = viewModel::launchSidebar,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(stringResource(R.string.launch_sidebar))
@@ -381,7 +353,7 @@ private fun SidebarCard(
                             value = transparency,
                             onValueChange = { transparency = it },
                             onValueChangeFinished = {
-                                onSidebarTransparencyChanged(transparency.toInt())
+                                viewModel.setSidebarTransparency(transparency.toInt())
                             },
                             valueRange = 0f..255f
                         )

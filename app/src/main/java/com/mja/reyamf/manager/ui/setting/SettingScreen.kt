@@ -50,19 +50,18 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mja.reyamf.R
-import com.mja.reyamf.common.model.Config
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingScreen(
-    config: Config,
-    useAppList: Boolean,
-    onConfigChange: (Config) -> Unit,
-    onUseAppListChange: (Boolean) -> Unit,
+    viewModel: SettingViewModel,
     onNavigateBack: () -> Unit
 ) {
     val context = LocalContext.current
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val config = uiState.config
     var showFlagsDialog by remember { mutableStateOf(false) }
 
     if (showFlagsDialog) {
@@ -70,8 +69,7 @@ fun SettingScreen(
             currentFlags = config.flags,
             onDismiss = { showFlagsDialog = false },
             onConfirm = { newFlags ->
-                config.flags = newFlags
-                onConfigChange(config)
+                viewModel.setFlags(newFlags)
                 showFlagsDialog = false
             },
             onAbout = {
@@ -102,9 +100,7 @@ fun SettingScreen(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Window Appearance
             SettingsSection(title = stringResource(R.string.details)) {
-                // Rounded corner
                 var roundedCorner by remember(config.windowRoundedCorner) { mutableIntStateOf(config.windowRoundedCorner) }
                 Column {
                     Row(
@@ -118,14 +114,12 @@ fun SettingScreen(
                         value = roundedCorner.toFloat(),
                         onValueChange = { roundedCorner = it.toInt() },
                         onValueChangeFinished = {
-                            config.windowRoundedCorner = roundedCorner
-                            onConfigChange(config)
+                            viewModel.setWindowRoundedCorner(roundedCorner)
                         },
                         valueRange = 0f..40f
                     )
                 }
 
-                // Animation Speed
                 var animSpeed by remember(config.animationSpeed) { mutableFloatStateOf(config.animationSpeed) }
                 Column {
                     Row(
@@ -139,37 +133,27 @@ fun SettingScreen(
                         value = animSpeed,
                         onValueChange = { animSpeed = (it / 50f).toInt() * 50f },
                         onValueChangeFinished = {
-                            config.animationSpeed = animSpeed
-                            onConfigChange(config)
+                            viewModel.setAnimationSpeed(animSpeed)
                         },
                         valueRange = 0f..2000f,
                         steps = 39
                     )
                 }
 
-                // Colored Controller
                 SettingSwitchRow(
                     title = stringResource(R.string.colored_controller),
                     checked = config.coloredController,
-                    onCheckedChange = {
-                        config.coloredController = it
-                        onConfigChange(config)
-                    }
+                    onCheckedChange = viewModel::setColoredController
                 )
 
-                // Surface View Type
                 SettingDropdown(
                     label = stringResource(R.string.view_type),
                     options = listOf("Texture View", "Surface View"),
                     selectedIndex = config.surfaceView.coerceIn(0, 1),
-                    onSelect = { index ->
-                        config.surfaceView = index
-                        onConfigChange(config)
-                    }
+                    onSelect = viewModel::setSurfaceView
                 )
             }
 
-            // Window Sizing
             SettingsSection(title = stringResource(R.string.default_window_size_text)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -182,10 +166,7 @@ fun SettingScreen(
                         value = widthText,
                         onValueChange = {
                             widthText = it
-                            it.toIntOrNull()?.let { w ->
-                                config.defaultWindowWidth = w
-                                onConfigChange(config)
-                            }
+                            it.toIntOrNull()?.let(viewModel::setDefaultWindowWidth)
                         },
                         label = { Text("Width") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -195,10 +176,7 @@ fun SettingScreen(
                         value = heightText,
                         onValueChange = {
                             heightText = it
-                            it.toIntOrNull()?.let { h ->
-                                config.defaultWindowHeight = h
-                                onConfigChange(config)
-                            }
+                            it.toIntOrNull()?.let(viewModel::setDefaultWindowHeight)
                         },
                         label = { Text("Height") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -211,10 +189,7 @@ fun SettingScreen(
                     value = reduceDpiText,
                     onValueChange = {
                         reduceDpiText = it
-                        it.toIntOrNull()?.let { dpi ->
-                            config.reduceDPI = dpi
-                            onConfigChange(config)
-                        }
+                        it.toIntOrNull()?.let(viewModel::setReduceDpi)
                     },
                     label = { Text(stringResource(R.string.reduce_dpi)) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -222,20 +197,14 @@ fun SettingScreen(
                 )
             }
 
-            // Window Behavior
             SettingsSection(title = stringResource(R.string.settings)) {
-                // Launch method
                 SettingDropdown(
                     label = stringResource(R.string.launch_method),
                     options = listOf("Move Task", "Start Activity", "Hybrid"),
                     selectedIndex = config.windowfy.coerceIn(0, 2),
-                    onSelect = { index ->
-                        config.windowfy = index
-                        onConfigChange(config)
-                    }
+                    onSelect = viewModel::setLaunchMethod
                 )
 
-                // Virtual Display Flags
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -255,82 +224,57 @@ fun SettingScreen(
                 SettingSwitchRow(
                     title = stringResource(R.string.ime_switch_text),
                     checked = config.showImeInWindow,
-                    onCheckedChange = {
-                        config.showImeInWindow = it
-                        onConfigChange(config)
-                    }
+                    onCheckedChange = viewModel::setShowImeInWindow
                 )
 
                 SettingSwitchRow(
                     title = stringResource(R.string.force_show_ime),
                     checked = config.showForceShowIME,
-                    onCheckedChange = {
-                        config.showForceShowIME = it
-                        onConfigChange(config)
-                    }
+                    onCheckedChange = viewModel::setShowForceShowIme
                 )
 
                 SettingSwitchRow(
                     title = stringResource(R.string.recents_back_home),
                     checked = config.recentBackHome,
-                    onCheckedChange = {
-                        config.recentBackHome = it
-                        onConfigChange(config)
-                    }
+                    onCheckedChange = viewModel::setRecentBackHome
                 )
 
                 SettingSwitchRow(
                     title = stringResource(R.string.redirect_intent_to_freeform),
                     checked = config.redirectIntentToFreeform,
-                    onCheckedChange = {
-                        config.redirectIntentToFreeform = it
-                        onConfigChange(config)
-                    }
+                    onCheckedChange = viewModel::setRedirectIntentToFreeform
                 )
 
                 SettingSwitchRow(
                     title = stringResource(R.string.use_app_list),
-                    checked = useAppList,
-                    onCheckedChange = onUseAppListChange
+                    checked = uiState.useAppList,
+                    onCheckedChange = viewModel::setUseAppList
                 )
             }
 
-            // Launcher Hooks
             SettingsSection(title = stringResource(R.string.launcher_might_need_to_be_restarted_twice_for_hooks_to_take_effect)) {
                 SettingSwitchRow(
                     title = stringResource(R.string.recents_app_icon_hook),
                     checked = config.hookLauncher.hookRecents,
-                    onCheckedChange = {
-                        config.hookLauncher.hookRecents = it
-                        onConfigChange(config)
-                    }
+                    onCheckedChange = viewModel::setHookRecents
                 )
 
                 SettingSwitchRow(
                     title = stringResource(R.string.taskbar_hook),
                     checked = config.hookLauncher.hookTaskbar,
-                    onCheckedChange = {
-                        config.hookLauncher.hookTaskbar = it
-                        onConfigChange(config)
-                    }
+                    onCheckedChange = viewModel::setHookTaskbar
                 )
 
                 SettingSwitchRow(
                     title = stringResource(R.string.app_long_press_hook),
                     checked = config.hookLauncher.hookPopup,
-                    onCheckedChange = {
-                        config.hookLauncher.hookPopup = it
-                        onConfigChange(config)
-                    }
+                    onCheckedChange = viewModel::setHookPopup
                 )
 
                 SettingSwitchRow(
                     title = stringResource(R.string.transient_taskbar_hook),
                     checked = config.hookLauncher.hookTransientTaskbar,
-                    onCheckedChange = {
-                        config.hookLauncher.hookTransientTaskbar = it
-                        onConfigChange(config)
-                    }
+                    onCheckedChange = viewModel::setHookTransientTaskbar
                 )
             }
 
@@ -423,6 +367,23 @@ private fun SettingDropdown(
     }
 }
 
+enum class VirtualDisplayFlag(val label: String) {
+    PUBLIC("VIRTUAL_DISPLAY_FLAG_PUBLIC"),
+    PRESENTATION("VIRTUAL_DISPLAY_FLAG_PRESENTATION"),
+    SECURE("VIRTUAL_DISPLAY_FLAG_SECURE"),
+    OWN_CONTENT_ONLY("VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY"),
+    AUTO_MIRROR("VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR"),
+    CAN_SHOW_WITH_INSECURE_KEYGUARD("VIRTUAL_DISPLAY_FLAG_CAN_SHOW_WITH_INSECURE_KEYGUARD"),
+    SUPPORTS_TOUCH("VIRTUAL_DISPLAY_FLAG_SUPPORTS_TOUCH"),
+    ROTATES_WITH_CONTENT("VIRTUAL_DISPLAY_FLAG_ROTATES_WITH_CONTENT"),
+    DESTROY_CONTENT_ON_REMOVAL("VIRTUAL_DISPLAY_FLAG_DESTROY_CONTENT_ON_REMOVAL"),
+    SHOULD_SHOW_SYSTEM_DECORATIONS("VIRTUAL_DISPLAY_FLAG_SHOULD_SHOW_SYSTEM_DECORATIONS"),
+    TRUSTED("VIRTUAL_DISPLAY_FLAG_TRUSTED"),
+    OWN_DISPLAY_GROUP("VIRTUAL_DISPLAY_FLAG_OWN_DISPLAY_GROUP"),
+    ALWAYS_UNLOCKED("VIRTUAL_DISPLAY_FLAG_ALWAYS_UNLOCKED"),
+    TOUCH_FEEDBACK_DISABLED("VIRTUAL_DISPLAY_FLAG_TOUCH_FEEDBACK_DISABLED")
+}
+
 @Composable
 private fun FlagsDialog(
     currentFlags: Int,
@@ -430,7 +391,7 @@ private fun FlagsDialog(
     onConfirm: (Int) -> Unit,
     onAbout: () -> Unit
 ) {
-    val flagsList = SettingActivity.flags
+    val flagsList = VirtualDisplayFlag.entries.map { it.label }
     var selectedFlags by remember { mutableIntStateOf(currentFlags) }
 
     AlertDialog(

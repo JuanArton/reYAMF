@@ -3,11 +3,11 @@ plugins {
 }
 
 android {
-    compileSdk = 36
+    compileSdk = 37
 
     defaultConfig {
         minSdk = 31
-        lint.targetSdk = 36
+        lint.targetSdk = 37
 
         consumerProguardFiles("consumer-rules.pro")
     }

@@ -1,8 +1,5 @@
-import java.io.ByteArrayOutputStream
-
 plugins {
     alias(libs.plugins.android.application)
-    alias(libs.plugins.kotlin.android)
     alias(libs.plugins.rikka.tools.refine)
     alias(libs.plugins.kotlin.parcelize)
     alias(libs.plugins.ksp)
@@ -14,7 +11,7 @@ android {
     val buildTime = System.currentTimeMillis()
     val baseVersionName = "1.1.1"
     namespace = "com.mja.reyamf"
-    compileSdk = 36
+    compileSdk = 37
 
     defaultConfig {
         applicationId = "com.mja.reyamf"
@@ -46,12 +43,11 @@ android {
         }
     }
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_11
-        targetCompatibility = JavaVersion.VERSION_11
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions {
-        jvmTarget = "11"
-        languageVersion = "2.0"
+    kotlin {
+        jvmToolchain(17)
     }
     buildFeatures {
         compose = true
@@ -77,6 +73,9 @@ dependencies {
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.activity.ktx)
+    implementation(libs.androidx.navigation.compose)
+    implementation(libs.androidx.hilt.navigation.compose)
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
@@ -94,6 +93,7 @@ dependencies {
     //lifecycle
     implementation(libs.androidx.lifecycle.viewmodel.ktx)
     implementation(libs.androidx.lifecycle.livedata.ktx)
+    implementation(libs.androidx.lifecycle.runtime.compose)
 
     //flexbox
     implementation(libs.flexbox)
@@ -127,25 +127,21 @@ dependencies {
 
 val gitHash: String
     get() {
-        val out = ByteArrayOutputStream()
-        val cmd = exec {
+        val result = providers.exec {
             commandLine("git", "rev-parse", "--short", "HEAD")
-            standardOutput = out
             isIgnoreExitValue = true
         }
-        return if (cmd.exitValue == 0)
-            out.toString().trim()
+        return if (result.result.get().exitValue == 0)
+            result.standardOutput.asText.get().trim()
         else
             "(error)"
     }
 
 val isDirty: Boolean
     get() {
-        val out = ByteArrayOutputStream()
-        exec {
+        val result = providers.exec {
             commandLine("git", "diff", "--stat")
-            standardOutput = out
             isIgnoreExitValue = true
         }
-        return out.size() != 0
+        return result.standardOutput.asText.get().isNotBlank()
     }

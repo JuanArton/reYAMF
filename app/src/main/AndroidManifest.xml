@@ -45,10 +45,6 @@
             android:foregroundServiceType="systemExempted"
             android:enabled="true" />
 
-        <activity
-            android:name=".manager.ui.setting.SettingActivity"
-            android:exported="false" />
-
         <provider
             android:name=".manager.providers.ServiceProvider"
             android:authorities="com.mja.reyamf.ServiceProvider"
