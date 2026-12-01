@@ -35,7 +35,7 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = true
-            isShrinkResources = false
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -63,7 +63,6 @@ dependencies {
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.appcompat)
-    implementation(libs.material)
     implementation(libs.androidx.activity)
     implementation(libs.androidx.constraintlayout)
     implementation(libs.androidx.wear)
@@ -92,11 +91,8 @@ dependencies {
 
     //lifecycle
     implementation(libs.androidx.lifecycle.viewmodel.ktx)
-    implementation(libs.androidx.lifecycle.livedata.ktx)
     implementation(libs.androidx.lifecycle.runtime.compose)
-
-    //flexbox
-    implementation(libs.flexbox)
+    implementation(libs.androidx.lifecycle.service)
 
     //dynamicanimation
     implementation(libs.androidx.dynamicanimation.ktx)
@@ -109,10 +105,6 @@ dependencies {
 
     //glide
     implementation (libs.glide)
-
-
-    //lifecycle service
-    implementation(libs.androidx.lifecycle.service)
 
     //room
     implementation(libs.androidx.room.runtime)
