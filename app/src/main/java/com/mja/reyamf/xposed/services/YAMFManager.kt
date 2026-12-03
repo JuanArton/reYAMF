@@ -47,6 +47,7 @@ import com.mja.reyamf.common.model.Config
 import com.mja.reyamf.common.model.StartCmd
 import com.mja.reyamf.common.runMain
 import com.mja.reyamf.xposed.IAppIconCallback
+import com.mja.reyamf.xposed.IAppLaunchListener
 import com.mja.reyamf.xposed.IAppListCallback
 import com.mja.reyamf.xposed.IOpenCountListener
 import com.mja.reyamf.xposed.IWindowClient
@@ -129,6 +130,7 @@ object YAMFManager : IYAMFManager.Stub() {
     val configFile = File("/data/system/reYAMF.json")
     private var openWindowCount = 0
     private val iOpenCountListenerSet = mutableSetOf<IOpenCountListener>()
+    private val appLaunchListeners = java.util.concurrent.CopyOnWriteArraySet<IAppLaunchListener>()
     lateinit var activityManagerService: Any
     var currentDisplayId = 0
 
@@ -576,6 +578,29 @@ object YAMFManager : IYAMFManager.Stub() {
 
     override fun unregisterOpenCountListener(iOpenCountListener: IOpenCountListener?) {
         iOpenCountListenerSet.remove(iOpenCountListener)
+    }
+
+    override fun registerAppLaunchListener(listener: IAppLaunchListener?) {
+        listener?.let { appLaunchListeners.add(it) }
+    }
+
+    override fun unregisterAppLaunchListener(listener: IAppLaunchListener?) {
+        listener?.let { appLaunchListeners.remove(it) }
+    }
+
+    fun notifyAppLaunched(packageName: String, userId: Int) {
+        if (appLaunchListeners.isEmpty()) return
+        val toRemove = mutableSetOf<IAppLaunchListener>()
+        appLaunchListeners.forEach { listener ->
+            runCatching {
+                listener.onAppLaunched(packageName, userId)
+            }.onFailure {
+                toRemove.add(listener)
+            }
+        }
+        if (toRemove.isNotEmpty()) {
+            appLaunchListeners.removeAll(toRemove)
+        }
     }
 
     override fun currentToWindow() {

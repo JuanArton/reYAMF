@@ -30,6 +30,7 @@ import com.mja.reyamf.manager.services.YAMFManagerProxy
 import com.mja.reyamf.manager.ui.sidebar.SidebarMenuScreen
 import com.mja.reyamf.manager.ui.theme.ReyamfTheme
 import com.mja.reyamf.manager.utils.OverlayLifecycleOwner
+import com.mja.reyamf.xposed.IAppLaunchListener
 import com.mja.reyamf.xposed.IAppListCallback
 import com.mja.reyamf.xposed.utils.componentName
 import com.mja.reyamf.xposed.utils.vibratePhone
@@ -57,9 +58,18 @@ class SidebarMenuService : LifecycleService() {
     private lateinit var composeView: ComposeView
 
     private val sidebarApps = mutableStateListOf<AppInfo>()
+    private val frequentApps = mutableStateListOf<AppInfo>()
     private var isLoading by mutableStateOf(true)
     private var yOffsetPx by mutableIntStateOf(0)
     private var isRightSide by mutableStateOf(false)
+    private var isAppLaunchListenerRegistered = false
+
+    private val appLaunchListener = object : IAppLaunchListener.Stub() {
+        override fun onAppLaunched(packageName: String?, userId: Int) {
+            if (packageName.isNullOrBlank()) return
+            iReyamfRepository.recordAppLaunch(packageName, userId)
+        }
+    }
 
     override fun onBind(intent: Intent): IBinder? {
         super.onBind(intent)
@@ -94,6 +104,7 @@ class SidebarMenuService : LifecycleService() {
                 ReyamfTheme {
                     SidebarMenuScreen(
                         apps = sidebarApps,
+                        frequentApps = frequentApps,
                         isLoading = isLoading,
                         isRightSide = isRightSide,
                         yOffsetPx = yOffsetPx,
@@ -125,6 +136,10 @@ class SidebarMenuService : LifecycleService() {
         }
 
         windowManager.addView(composeView, params)
+        runCatching {
+            YAMFManagerProxy.registerAppLaunchListener(appLaunchListener)
+            isAppLaunchListenerRegistered = true
+        }
         loadSidebarApps()
     }
 
@@ -142,6 +157,7 @@ class SidebarMenuService : LifecycleService() {
         isLoading = true
         lifecycleScope.launch(Dispatchers.IO) {
             val savedApps = iReyamfRepository.getAppInfoList().first()
+            val frequentRecords = iReyamfRepository.getFrequentApps().first()
             val receivedApps = mutableListOf<AppInfo>()
 
             YAMFManagerProxy.getAppListAsync(object : IAppListCallback.Stub() {
@@ -157,8 +173,29 @@ class SidebarMenuService : LifecycleService() {
                                     app1.activityInfo.componentName == app2.activityInfo.componentName
                             }
                         }
+                        val manualKeys = commonApps.map {
+                            it.userId to it.activityInfo.packageName
+                        }.toSet()
+                        val manualComponents = commonApps.map {
+                            it.userId to it.activityInfo.componentName
+                        }.toSet()
+
+                        val resolvedFrequentApps = frequentRecords.mapNotNull { record ->
+                            receivedApps.firstOrNull { app ->
+                                app.userId == record.userId &&
+                                    app.activityInfo.packageName == record.packageName
+                            }
+                        }.filter { app ->
+                            (app.userId to app.activityInfo.packageName) !in manualKeys &&
+                                (app.userId to app.activityInfo.componentName) !in manualComponents
+                        }.distinctBy {
+                            it.userId to it.activityInfo.componentName
+                        }.take(10)
+
                         sidebarApps.clear()
                         sidebarApps.addAll(commonApps)
+                        frequentApps.clear()
+                        frequentApps.addAll(resolvedFrequentApps)
                         isLoading = false
                     }
                 }
@@ -203,6 +240,12 @@ class SidebarMenuService : LifecycleService() {
     }
 
     override fun onDestroy() {
+        if (isAppLaunchListenerRegistered) {
+            runCatching {
+                YAMFManagerProxy.unregisterAppLaunchListener(appLaunchListener)
+            }
+            isAppLaunchListenerRegistered = false
+        }
         try {
             windowManager.removeView(composeView)
         } catch (_: Exception) {}

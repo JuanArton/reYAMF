@@ -1,6 +1,7 @@
 package com.mja.reyamf.xposed;
 
 import com.mja.reyamf.xposed.IOpenCountListener;
+import com.mja.reyamf.xposed.IAppLaunchListener;
 import com.mja.reyamf.common.model.AppInfo;
 import com.mja.reyamf.xposed.IAppListCallback;
 import com.mja.reyamf.xposed.IAppIconCallback;
@@ -56,4 +57,8 @@ interface IYAMFManager {
     void destroyWindow(int displayId);
 
     void windowMovedToTop(int displayId);
+
+    void registerAppLaunchListener(IAppLaunchListener listener);
+
+    void unregisterAppLaunchListener(IAppLaunchListener listener);
 }

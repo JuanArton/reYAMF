@@ -7,6 +7,7 @@ import android.view.MotionEvent
 import android.view.Surface
 import com.mja.reyamf.common.model.AppInfo
 import com.mja.reyamf.xposed.IAppIconCallback
+import com.mja.reyamf.xposed.IAppLaunchListener
 import com.mja.reyamf.xposed.IAppListCallback
 import com.mja.reyamf.xposed.IOpenCountListener
 import com.mja.reyamf.xposed.IWindowClient
@@ -160,5 +161,13 @@ object YAMFManagerProxy : IYAMFManager, DeathRecipient {
 
     override fun windowMovedToTop(displayId: Int) {
         service?.windowMovedToTop(displayId)
+    }
+
+    override fun registerAppLaunchListener(listener: IAppLaunchListener?) {
+        service?.registerAppLaunchListener(listener)
+    }
+
+    override fun unregisterAppLaunchListener(listener: IAppLaunchListener?) {
+        service?.unregisterAppLaunchListener(listener)
     }
 }

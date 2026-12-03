@@ -192,9 +192,13 @@ object ActivityStarterHook {
             return
         }
 
-        if (!activeSessions) return
-
         val (resolvedInfo, targetPackage, pkgSource) = resolveTarget(intent, userId, requestActivityInfo)
+
+        if (targetPackage != null && targetPackage != "com.mja.reyamf" && callingPackage != targetPackage) {
+            YAMFManager.notifyAppLaunched(targetPackage, userId)
+        }
+
+        if (!activeSessions) return
 
         log(
             TAG,

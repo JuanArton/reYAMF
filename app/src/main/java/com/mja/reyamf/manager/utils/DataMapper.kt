@@ -1,7 +1,9 @@
 package com.mja.reyamf.manager.utils
 
 import com.mja.reyamf.common.model.AppInfo
+import com.mja.reyamf.common.model.FrequentApp
 import com.mja.reyamf.manager.core.data.source.local.room.entity.AppInfoEntity
+import com.mja.reyamf.manager.core.data.source.local.room.entity.FrequentAppEntity
 import com.mja.reyamf.xposed.utils.componentName
 
 object DataMapper {
@@ -18,5 +20,13 @@ object DataMapper {
             appInfoEntity.activityInfo,
             appInfoEntity.userId,
             appInfoEntity.userName
+        )
+
+    fun frequentAppEntityToModel(entity: FrequentAppEntity): FrequentApp =
+        FrequentApp(
+            entity.packageName,
+            entity.userId,
+            entity.launchCount,
+            entity.lastLaunchedAt
         )
 }

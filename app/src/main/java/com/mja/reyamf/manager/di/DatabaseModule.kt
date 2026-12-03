@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.Room
 import com.mja.reyamf.manager.core.data.source.local.room.ReyamfDatabase
 import com.mja.reyamf.manager.core.data.source.local.room.dao.AppInfoDao
+import com.mja.reyamf.manager.core.data.source.local.room.dao.FrequentAppDao
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -22,7 +23,7 @@ class DatabaseModule {
             ReyamfDatabase::class.java,
             "reyamf.db"
         )
-            .addMigrations(ReyamfDatabase.MIGRATION_4_5)
+            .addMigrations(ReyamfDatabase.MIGRATION_4_5, ReyamfDatabase.MIGRATION_5_6)
             .fallbackToDestructiveMigration(false)
             .build()
     }
@@ -30,4 +31,8 @@ class DatabaseModule {
     @Provides
     @Singleton
     fun provideAppInfoDao(database: ReyamfDatabase): AppInfoDao = database.appInfoDao()
+
+    @Provides
+    @Singleton
+    fun provideFrequentAppDao(database: ReyamfDatabase): FrequentAppDao = database.frequentAppDao()
 }

@@ -1,6 +1,7 @@
 package com.mja.reyamf.manager.core.repository
 
 import com.mja.reyamf.common.model.AppInfo
+import com.mja.reyamf.common.model.FrequentApp
 import com.mja.reyamf.manager.core.data.source.local.LocalDataSource
 import com.mja.reyamf.manager.core.domain.repository.IReyamfRepository
 import com.mja.reyamf.manager.utils.DataMapper
@@ -33,4 +34,19 @@ class ReyamfRepository @Inject constructor(
     override fun deleteAppInfo(appInfo: AppInfo) {
         localDataSource.deleteAppInfo(DataMapper.appInfoToEntity(appInfo))
     }
+
+    override fun recordAppLaunch(packageName: String, userId: Int, timestamp: Long) {
+        CoroutineScope(Dispatchers.IO).launch {
+            localDataSource.recordAppLaunch(packageName, userId, timestamp)
+        }
+    }
+
+    override fun getFrequentApps(): Flow<List<FrequentApp>> =
+        flow {
+            emit(
+                localDataSource.getFrequentApps().map {
+                    DataMapper.frequentAppEntityToModel(it)
+                }
+            )
+        }.flowOn(Dispatchers.IO)
 }

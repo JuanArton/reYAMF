@@ -37,6 +37,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -75,6 +76,7 @@ import kotlinx.coroutines.withContext
 @Composable
 fun SidebarMenuScreen(
     apps: List<AppInfo>,
+    frequentApps: List<AppInfo>,
     isLoading: Boolean,
     isRightSide: Boolean,
     yOffsetPx: Int,
@@ -158,6 +160,7 @@ fun SidebarMenuScreen(
 
                     MainSidebarCard(
                         apps = apps,
+                        frequentApps = frequentApps,
                         isLoading = isLoading,
                         onToggleExtraTools = { showExtraTools = !showExtraTools },
                         onAppClick = { appInfo -> animateAndRun { onAppClick(appInfo) } },
@@ -167,6 +170,7 @@ fun SidebarMenuScreen(
                     // If left-aligned, Main Sidebar is on left, Extra Tools to its right
                     MainSidebarCard(
                         apps = apps,
+                        frequentApps = frequentApps,
                         isLoading = isLoading,
                         onToggleExtraTools = { showExtraTools = !showExtraTools },
                         onAppClick = { appInfo -> animateAndRun { onAppClick(appInfo) } },
@@ -193,6 +197,7 @@ fun SidebarMenuScreen(
 @Composable
 private fun MainSidebarCard(
     apps: List<AppInfo>,
+    frequentApps: List<AppInfo>,
     isLoading: Boolean,
     onToggleExtraTools: () -> Unit,
     onAppClick: (AppInfo) -> Unit,
@@ -247,7 +252,7 @@ private fun MainSidebarCard(
                         strokeWidth = 3.dp
                     )
                 }
-            } else if (apps.isEmpty()) {
+            } else if (apps.isEmpty() && frequentApps.isEmpty()) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -270,12 +275,29 @@ private fun MainSidebarCard(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    items(apps, key = { "${it.userId}_${it.activityInfo.componentName.flattenToString()}" }) { appInfo ->
+                    items(apps, key = { "pinned_${it.userId}_${it.activityInfo.componentName.flattenToString()}" }) { appInfo ->
                         SidebarAppItem(
                             appInfo = appInfo,
                             onClick = { onAppClick(appInfo) },
                             onLongClick = { onAppLongClick(appInfo) }
                         )
+                    }
+                    if (frequentApps.isNotEmpty()) {
+                        if (apps.isNotEmpty()) {
+                            item(key = "frequent_divider") {
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
+                                    color = MaterialTheme.colorScheme.outlineVariant
+                                )
+                            }
+                        }
+                        items(frequentApps, key = { "freq_${it.userId}_${it.activityInfo.componentName.flattenToString()}" }) { appInfo ->
+                            SidebarAppItem(
+                                appInfo = appInfo,
+                                onClick = { onAppClick(appInfo) },
+                                onLongClick = {}
+                            )
+                        }
                     }
                 }
             }

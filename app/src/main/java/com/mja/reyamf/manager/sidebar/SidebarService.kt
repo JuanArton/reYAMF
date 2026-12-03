@@ -35,18 +35,23 @@ import com.juanarton.batterysense.batterymonitorservice.setServiceState
 import com.mja.reyamf.R
 import com.mja.reyamf.common.gson
 import com.mja.reyamf.common.runMain
+import com.mja.reyamf.manager.core.domain.repository.IReyamfRepository
 import com.mja.reyamf.manager.services.YAMFManagerProxy
 import com.mja.reyamf.manager.sidebar.SidebarMenuService.Companion.SERVICE_NOTIFICATION_ID
 import com.mja.reyamf.manager.sidebar.SidebarMenuService.Companion.SERVICE_NOTIF_CHANNEL_ID
 import com.mja.reyamf.manager.utils.OverlayLifecycleOwner
+import com.mja.reyamf.xposed.IAppLaunchListener
 import com.mja.reyamf.xposed.utils.vibratePhone
+import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import javax.inject.Inject
 import com.mja.reyamf.common.model.Config as YAMFConfig
 
+@AndroidEntryPoint
 class SidebarService : Service() {
 
     companion object {
@@ -61,6 +66,9 @@ class SidebarService : Service() {
             }
         }
     }
+
+    @Inject
+    lateinit var iReyamfRepository: IReyamfRepository
 
     lateinit var config: YAMFConfig
     private lateinit var composeView: ComposeView
@@ -78,6 +86,27 @@ class SidebarService : Service() {
     private var swipeX = 0
 
     private var orientation = 0
+    private var isAppLaunchListenerRegistered = false
+    @Volatile
+    private var isServiceDestroyed = false
+
+    private val appLaunchListener = object : IAppLaunchListener.Stub() {
+        override fun onAppLaunched(packageName: String?, userId: Int) {
+            if (packageName.isNullOrBlank()) return
+            iReyamfRepository.recordAppLaunch(packageName, userId)
+        }
+    }
+
+    private val serviceConnectedListener: () -> Unit = {
+        if (!isAppLaunchListenerRegistered && !isServiceDestroyed && YAMFManagerProxy.asBinder() != null) {
+            runCatching {
+                YAMFManagerProxy.registerAppLaunchListener(appLaunchListener)
+                isAppLaunchListenerRegistered = true
+            }.onFailure { e ->
+                Log.e("reYAMF_SideBar", "Failed to register AppLaunchListener", e)
+            }
+        }
+    }
 
     override fun onBind(intent: Intent): IBinder? {
         return null
@@ -85,6 +114,8 @@ class SidebarService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        isServiceDestroyed = false
+        YAMFManagerProxy.addServiceConnectedListener(serviceConnectedListener)
 
         if (!isServiceRunning) {
             isServiceRunning = true
@@ -298,9 +329,21 @@ class SidebarService : Service() {
         }
     }
 
+    private fun unregisterAppLaunchListener() {
+        isServiceDestroyed = true
+        YAMFManagerProxy.removeServiceConnectedListener(serviceConnectedListener)
+        if (isAppLaunchListenerRegistered) {
+            runCatching {
+                YAMFManagerProxy.unregisterAppLaunchListener(appLaunchListener)
+            }
+            isAppLaunchListenerRegistered = false
+        }
+    }
+
     private fun stopService() {
         if (instance === this) instance = null
         isServiceRunning = false
+        unregisterAppLaunchListener()
         try {
             windowManager.removeView(composeView)
             stopForeground(STOP_FOREGROUND_REMOVE)
@@ -316,6 +359,7 @@ class SidebarService : Service() {
     override fun onDestroy() {
         if (instance === this) instance = null
         isServiceRunning = false
+        unregisterAppLaunchListener()
         try {
             windowManager.removeView(composeView)
         } catch (_: Exception) {}
