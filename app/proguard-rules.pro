@@ -1,6 +1,5 @@
-# Keep Xposed module entrypoints. LSPosed loads these classes by the exact
-# names listed in assets/xposed_init via reflection, so R8 must not rename
-# or remove them. Everything else in com.mja.reyamf is free to shrink/obfuscate.
+-keep class com.mja.reyamf.xposed.ReyamfXposedModule { *; }
+
 -keep class com.mja.reyamf.xposed.hook.HookSystem { *; }
 -keep class com.mja.reyamf.xposed.hook.HookLauncher { *; }
 

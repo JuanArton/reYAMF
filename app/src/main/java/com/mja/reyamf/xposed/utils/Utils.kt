@@ -34,25 +34,24 @@ import android.widget.LinearLayout
 import com.bumptech.glide.Glide
 import com.bumptech.glide.load.resource.bitmap.CenterCrop
 import com.bumptech.glide.load.resource.drawable.DrawableTransitionOptions
-import com.github.kyuubiran.ezxhelper.utils.argTypes
-import com.github.kyuubiran.ezxhelper.utils.args
-import com.github.kyuubiran.ezxhelper.utils.invokeMethod
-import com.github.kyuubiran.ezxhelper.utils.newInstance
 import com.mja.reyamf.common.gson
 import com.mja.reyamf.common.model.StartCmd
 import com.mja.reyamf.common.onException
 import com.mja.reyamf.manager.services.YAMFManagerProxy
+import com.mja.reyamf.xposed.compat.XpEnv
+import com.mja.reyamf.xposed.compat.argTypes
+import com.mja.reyamf.xposed.compat.args
+import com.mja.reyamf.xposed.compat.invokeMethod
+import com.mja.reyamf.xposed.compat.newInstance
 import com.mja.reyamf.xposed.services.YAMFManager
-import de.robv.android.xposed.XposedBridge
 import com.mja.reyamf.common.model.Config as YAMFConfig
 
 fun log(tag: String, message: String) {
-    XposedBridge.log("[$tag] $message")
+    XpEnv.log(tag, message)
 }
 
 fun log(tag: String, message: String, t: Throwable) {
-    XposedBridge.log("[$tag] $message")
-    XposedBridge.log(t)
+    XpEnv.log(tag, message, t)
 }
 
 @SuppressLint("MissingPermission")

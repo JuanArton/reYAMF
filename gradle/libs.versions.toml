@@ -12,8 +12,7 @@ lifecycleService = "2.9.0"
 materialVersion = "1.7.6"
 ui = "1.7.6"
 uiToolingPreview = "1.7.6"
-xposed = "82"
-ezxhelper = "1.0.3"
+libxposedApi = "102.0.0"
 preferenceKtx = "1.2.1"
 rikkaDevTools = "4.4.0"
 kotlin = "2.4.21"
@@ -50,8 +49,7 @@ androidx-lifecycle-viewmodel-ktx = { module = "androidx.lifecycle:lifecycle-view
 androidx-preference-ktx = { module = "androidx.preference:preference-ktx", version.ref = "preferenceKtx" }
 glide = { module = "com.github.bumptech.glide:glide", version.ref = "glide" }
 gson = { module = "com.google.code.gson:gson", version.ref = "gson" }
-xposed-api = { module = "de.robv.android.xposed:api", version.ref = "xposed" }
-ezxhelper = { module = "com.github.kyuubiran:EzXHelper", version.ref = "ezxhelper" }
+libxposed-api = { module = "io.github.libxposed:api", version.ref = "libxposedApi" }
 rikka-annotation = { module = "dev.rikka.tools.refine:annotation", version.ref = "rikkaDevTools" }
 rikka-annotation-processor = { module = "dev.rikka.tools.refine:annotation-processor", version.ref = "rikkaDevTools" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }

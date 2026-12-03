@@ -9,18 +9,20 @@ import android.content.pm.PackageManager
 import android.content.pm.PackageManagerHidden
 import android.os.Binder
 import android.os.UserHandle
-import com.github.kyuubiran.ezxhelper.utils.argTypes
-import com.github.kyuubiran.ezxhelper.utils.args
-import com.github.kyuubiran.ezxhelper.utils.invokeMethod
-import com.github.kyuubiran.ezxhelper.utils.newInstance
 import com.mja.reyamf.common.runMain
+import com.mja.reyamf.xposed.compat.XpParam
+import com.mja.reyamf.xposed.compat.argTypes
+import com.mja.reyamf.xposed.compat.args
+import com.mja.reyamf.xposed.compat.getIntField
+import com.mja.reyamf.xposed.compat.getObjectField
+import com.mja.reyamf.xposed.compat.hookBefore
+import com.mja.reyamf.xposed.compat.invokeMethod
+import com.mja.reyamf.xposed.compat.loadClass
+import com.mja.reyamf.xposed.compat.newInstance
 import com.mja.reyamf.xposed.services.YAMFManager
 import com.mja.reyamf.xposed.utils.Instances
 import com.mja.reyamf.xposed.utils.getActivityInfoCompat
 import com.mja.reyamf.xposed.utils.log
-import de.robv.android.xposed.XC_MethodHook
-import de.robv.android.xposed.XposedBridge
-import de.robv.android.xposed.XposedHelpers
 
 /**
  * Intercepts activity launches BEFORE they execute and redirects them to an active
@@ -62,20 +64,16 @@ object ActivityStarterHook {
 
         // Preferred: ActivityStarter.execute() — covers every launch path
         val installedStarter = runCatching {
-            val starterClass = XposedHelpers.findClass(
-                "com.android.server.wm.ActivityStarter", classLoader
-            )
+            val starterClass = loadClass("com.android.server.wm.ActivityStarter", classLoader)
             val executeMethod = starterClass.declaredMethods.firstOrNull { m ->
                 m.name == "execute" && m.parameterTypes.isEmpty()
             }
             if (executeMethod != null) {
-                XposedBridge.hookMethod(executeMethod, object : XC_MethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
-                        runCatching { onExecuteBefore(param) }.onFailure {
-                            log(TAG, "hook error in onExecuteBefore: ${it.message}", it)
-                        }
+                executeMethod.hookBefore { param ->
+                    runCatching { onExecuteBefore(param) }.onFailure {
+                        log(TAG, "hook error in onExecuteBefore: ${it.message}", it)
                     }
-                })
+                }
                 log(TAG, "Hooked ActivityStarter.execute() [before]")
                 true
             } else {
@@ -88,21 +86,17 @@ object ActivityStarterHook {
 
         // Fallback: hook startActivityAsUser on ATMS
         runCatching {
-            val atmsClass = XposedHelpers.findClass(
-                "com.android.server.wm.ActivityTaskManagerService", classLoader
-            )
+            val atmsClass = loadClass("com.android.server.wm.ActivityTaskManagerService", classLoader)
             val method = atmsClass.declaredMethods.firstOrNull { m ->
                 m.name == "startActivityAsUser" &&
                         m.parameterTypes.any { it == Intent::class.java }
             }
             if (method != null) {
-                XposedBridge.hookMethod(method, object : XC_MethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
-                        runCatching { onStartActivityAsUserBefore(param) }.onFailure {
-                            log(TAG, "fallback hook error: ${it.message}", it)
-                        }
+                method.hookBefore { param ->
+                    runCatching { onStartActivityAsUserBefore(param) }.onFailure {
+                        log(TAG, "fallback hook error: ${it.message}", it)
                     }
-                })
+                }
                 log(TAG, "Hooked ATMS.startActivityAsUser() [before, fallback]")
             } else {
                 log(TAG, "No suitable ATMS.startActivityAsUser overload found")
@@ -116,32 +110,32 @@ object ActivityStarterHook {
     // Before-hook for ActivityStarter.execute()
     // -------------------------------------------------------------------------
 
-    private fun onExecuteBefore(param: XC_MethodHook.MethodHookParam) {
+    private fun onExecuteBefore(param: XpParam) {
         if (!YAMFManager.isReady) return
 
         val starter = param.thisObject ?: return
         val request = runCatching {
-            XposedHelpers.getObjectField(starter, "mRequest")
+            getObjectField(starter, "mRequest")
         }.getOrNull() ?: return
 
         val intent = runCatching {
-            XposedHelpers.getObjectField(request, "intent") as? Intent
+            getObjectField(request, "intent") as? Intent
         }.getOrNull() ?: return
 
         val callingPackage = runCatching {
-            XposedHelpers.getObjectField(request, "callingPackage") as? String
+            getObjectField(request, "callingPackage") as? String
         }.getOrNull()
 
         val userId = runCatching {
-            XposedHelpers.getIntField(request, "userId")
+            getIntField(request, "userId")
         }.getOrDefault(0)
 
         val requestActivityInfo = runCatching {
-            XposedHelpers.getObjectField(request, "activityInfo") as? ActivityInfo
+            getObjectField(request, "activityInfo") as? ActivityInfo
         }.getOrNull()
 
         val safeOptions = runCatching {
-            XposedHelpers.getObjectField(request, "activityOptions")
+            getObjectField(request, "activityOptions")
         }.getOrNull()
 
         val existingLaunchDisplayId = extractLaunchDisplayId(safeOptions)
@@ -161,7 +155,7 @@ object ActivityStarterHook {
     // Before-hook for ATMS.startActivityAsUser() fallback
     // -------------------------------------------------------------------------
 
-    private fun onStartActivityAsUserBefore(param: XC_MethodHook.MethodHookParam) {
+    private fun onStartActivityAsUserBefore(param: XpParam) {
         if (!YAMFManager.isReady) return
         val intent = param.args.firstOrNull { it is Intent } as? Intent ?: return
         val callingPackage = param.args.getOrNull(1) as? String
@@ -181,7 +175,7 @@ object ActivityStarterHook {
     // -------------------------------------------------------------------------
 
     private fun handleLaunch(
-        param: XC_MethodHook.MethodHookParam,
+        param: XpParam,
         intent: Intent,
         callingPackage: String?,
         userId: Int,
@@ -336,9 +330,9 @@ object ActivityStarterHook {
     private fun extractLaunchDisplayId(safeOptions: Any?): Int? {
         if (safeOptions == null) return null
         return runCatching {
-            val orig = XposedHelpers.getObjectField(safeOptions, "mOriginalOptions") as? ActivityOptions
+            val orig = getObjectField(safeOptions, "mOriginalOptions") as? ActivityOptions
             if (orig != null) return@runCatching orig.launchDisplayId
-            val caller = XposedHelpers.getObjectField(safeOptions, "mCallerOptions") as? ActivityOptions
+            val caller = getObjectField(safeOptions, "mCallerOptions") as? ActivityOptions
             caller?.launchDisplayId
         }.getOrNull()
     }

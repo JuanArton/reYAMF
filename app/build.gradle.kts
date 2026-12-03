@@ -27,8 +27,16 @@ android {
     packaging {
         resources.excludes.addAll(
             arrayOf(
-                "META-INF/**",
+                "META-INF/*.version",
+                "META-INF/*.kotlin_module",
+                "META-INF/INDEX.LIST",
                 "kotlin/**"
+            )
+        )
+        resources.pickFirsts.addAll(
+            arrayOf(
+                "META-INF/MANIFEST.MF",
+                "META-INF/*.properties"
             )
         )
     }
@@ -84,10 +92,7 @@ dependencies {
     compileOnly(libs.rikka.hidden.stub)
     implementation(libs.rikka.hidden.compat)
 
-    //never upgrade until new extension function
-    //noinspection GradleDependency
-    implementation(libs.ezxhelper)
-    compileOnly(libs.xposed.api)
+    compileOnly(libs.libxposed.api)
 
     //lifecycle
     implementation(libs.androidx.lifecycle.viewmodel.ktx)

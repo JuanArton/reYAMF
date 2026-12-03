@@ -2,7 +2,6 @@ package com.mja.reyamf.xposed.services
 
 import android.annotation.SuppressLint
 import android.app.ActivityManager
-import android.app.AndroidAppHelper
 import android.app.ITaskStackListenerProxy
 import android.content.BroadcastReceiver
 import android.content.ComponentName
@@ -33,12 +32,14 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.Surface
 import android.view.WindowManagerHidden
-import com.github.kyuubiran.ezxhelper.utils.argTypes
-import com.github.kyuubiran.ezxhelper.utils.args
-import com.github.kyuubiran.ezxhelper.utils.getObject
-import com.github.kyuubiran.ezxhelper.utils.getObjectAs
-import com.github.kyuubiran.ezxhelper.utils.invokeMethod
-import com.github.kyuubiran.ezxhelper.utils.invokeMethodAs
+import com.mja.reyamf.xposed.compat.argTypes
+import com.mja.reyamf.xposed.compat.XpEnv
+import com.mja.reyamf.xposed.compat.args
+import com.mja.reyamf.xposed.compat.getIntField
+import com.mja.reyamf.xposed.compat.getObject
+import com.mja.reyamf.xposed.compat.getObjectAs
+import com.mja.reyamf.xposed.compat.invokeMethod
+import com.mja.reyamf.xposed.compat.invokeMethodAs
 import com.mja.reyamf.BuildConfig
 import com.mja.reyamf.common.gson
 import com.mja.reyamf.common.model.AppInfo
@@ -60,7 +61,6 @@ import com.mja.reyamf.xposed.utils.getTopRootTask
 import com.mja.reyamf.xposed.utils.log
 import com.mja.reyamf.xposed.utils.registerReceiver
 import com.mja.reyamf.xposed.utils.startAuto
-import de.robv.android.xposed.XposedHelpers
 import rikka.hidden.compat.ActivityManagerApis
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -142,7 +142,7 @@ object YAMFManager : IYAMFManager.Stub() {
         systemContext.registerReceiver(ACTION_OPEN_APP_LIST) { _, _ ->
             val componentName = ComponentName("com.mja.reyamf", "com.mja.reyamf.manager.applist.AppListWindow")
             val intent = Intent().setComponent(componentName)
-            AndroidAppHelper.currentApplication().startService(intent)
+            XpEnv.currentApplication().startService(intent)
         }
         systemContext.registerReceiver(ACTION_OPEN_APP) { _, intent ->
             val componentName = intent.getParcelableExtra<ComponentName>(EXTRA_COMPONENT_NAME)
@@ -172,7 +172,7 @@ object YAMFManager : IYAMFManager.Stub() {
     private fun getTaskDisplayId(taskInfo: ActivityManager.RunningTaskInfo?): Int? {
         if (taskInfo == null) return null
         return runCatching {
-            XposedHelpers.getIntField(taskInfo, "displayId")
+            getIntField(taskInfo, "displayId")
         }.getOrNull()
     }
 

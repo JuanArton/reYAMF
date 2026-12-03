@@ -33,8 +33,8 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
 
-import com.github.kyuubiran.ezxhelper.init.EzXHelperInit;
 import com.mja.reyamf.R;
+import com.mja.reyamf.xposed.compat.XpEnv;
 import com.qauxv.util.SavedInstanceStatePatchedClassReferencer;
 
 import java.util.Objects;
@@ -68,7 +68,7 @@ public class CommonContextWrapper extends ContextThemeWrapper {
         if (configuration != null) {
             mOverrideResources = base.createConfigurationContext(configuration).getResources();
         }
-        EzXHelperInit.INSTANCE.addModuleAssetPath(getResources());
+        XpEnv.INSTANCE.addModuleAssetPath(getResources());
     }
 
     private ClassLoader mXref = null;

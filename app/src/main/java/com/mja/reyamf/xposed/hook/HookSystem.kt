@@ -2,116 +2,98 @@ package com.mja.reyamf.xposed.hook
 
 import android.content.Intent
 import android.content.pm.IPackageManager
-import android.util.Log
-import com.github.kyuubiran.ezxhelper.init.EzXHelperInit
-import com.github.kyuubiran.ezxhelper.utils.findMethod
-import com.github.kyuubiran.ezxhelper.utils.hookAfter
-import com.github.kyuubiran.ezxhelper.utils.hookBefore
+import android.os.IBinder
 import com.mja.reyamf.BuildConfig
+import com.mja.reyamf.xposed.compat.findAllMethods
+import com.mja.reyamf.xposed.compat.findMethod
+import com.mja.reyamf.xposed.compat.getIntField
+import com.mja.reyamf.xposed.compat.hookAfter
+import com.mja.reyamf.xposed.compat.hookBefore
+import com.mja.reyamf.xposed.compat.loadClass
 import com.mja.reyamf.xposed.services.UserService
 import com.mja.reyamf.xposed.services.YAMFManager
 import com.mja.reyamf.xposed.utils.log
 import com.qauxv.util.Initiator
-import de.robv.android.xposed.IXposedHookLoadPackage
-import de.robv.android.xposed.IXposedHookZygoteInit
-import de.robv.android.xposed.XC_MethodHook
-import de.robv.android.xposed.XposedBridge
-import de.robv.android.xposed.XposedHelpers
-import de.robv.android.xposed.XposedHelpers.findAndHookMethod
-import de.robv.android.xposed.callbacks.XC_LoadPackage
+import io.github.libxposed.api.XposedInterface
 import kotlin.concurrent.thread
 
 
-class HookSystem : IXposedHookZygoteInit, IXposedHookLoadPackage {
-    companion object {
-        private const val TAG = "reYAMF_HookSystem"
-    }
+object HookSystem {
+    private const val TAG = "reYAMF_HookSystem"
 
-    override fun initZygote(startupParam: IXposedHookZygoteInit.StartupParam) {
-        EzXHelperInit.initZygote(startupParam)
-    }
-
-    override fun handleLoadPackage(lpparam: XC_LoadPackage.LoadPackageParam) {
-        if (lpparam.packageName != "android") return
+    fun install(classLoader: ClassLoader) {
         log(TAG, "xposed init")
         log(TAG, "buildtype: ${BuildConfig.VERSION_NAME}(${BuildConfig.VERSION_CODE}) ${BuildConfig.BUILD_TYPE}")
-        EzXHelperInit.initHandleLoadPackage(lpparam)
-        Initiator.init(lpparam.classLoader)
-        ActivityStarterHook.install(lpparam.classLoader)
+        Initiator.init(classLoader)
+        ActivityStarterHook.install(classLoader)
 
-         var serviceManagerHook: XC_MethodHook.Unhook? = null
-         serviceManagerHook = findMethod("android.os.ServiceManager") {
-             name == "addService"
-         }.hookBefore { param ->
-             if (param.args[0] == "package") {
-                 serviceManagerHook?.unhook()
-                 val pms = param.args[1] as IPackageManager
-                 log(TAG, "Got pms: $pms")
-                 thread {
-                     runCatching {
-                         UserService.register(pms)
-                         log(TAG, "UserService started")
-                     }.onFailure {
-                         log(TAG, "UserService failed to start", it)
-                     }
-                 }
-             }
-         }
-
-         var activityManagerServiceSystemReadyHook: XC_MethodHook.Unhook? = null
-         activityManagerServiceSystemReadyHook = findMethod("com.android.server.am.ActivityManagerService") {
-             name == "systemReady"
-         }.hookAfter {
-             activityManagerServiceSystemReadyHook?.unhook()
-             YAMFManager.activityManagerService = it.thisObject
-             YAMFManager.systemReady()
-             log(TAG, "system ready")
-         }
-        runCatching {
-            findMethod("com.android.server.am.ActivityManagerService") {
-                name == "checkBroadcastFromSystem"
-            }.hookBefore {
-                val intent = it.args[0] as Intent
-                if (intent.action == HookLauncher.ACTION_RECEIVE_LAUNCHER_CONFIG)
-                    it.result = Unit
+        var serviceManagerHook: XposedInterface.HookHandle? = null
+        serviceManagerHook = loadClass("android.os.ServiceManager", classLoader).findMethod {
+            name == "addService"
+        }.hookBefore { param ->
+            if (param.args[0] == "package") {
+                serviceManagerHook?.unhook()
+                val pms = param.args[1] as IPackageManager
+                log(TAG, "Got pms: $pms")
+                thread {
+                    runCatching {
+                        UserService.register(pms)
+                        log(TAG, "UserService started")
+                    }.onFailure {
+                        log(TAG, "UserService failed to start", it)
+                    }
+                }
             }
+        }
+
+        var activityManagerServiceSystemReadyHook: XposedInterface.HookHandle? = null
+        activityManagerServiceSystemReadyHook =
+            loadClass("com.android.server.am.ActivityManagerService", classLoader)
+                .findMethod { name == "systemReady" }
+                .hookAfter {
+                    activityManagerServiceSystemReadyHook?.unhook()
+                    YAMFManager.activityManagerService = it.thisObject!!
+                    YAMFManager.systemReady()
+                    log(TAG, "system ready")
+                }
+
+        runCatching {
+            loadClass("com.android.server.am.ActivityManagerService", classLoader)
+                .findMethod { name == "checkBroadcastFromSystem" }
+                .hookBefore {
+                    val intent = it.args[0] as Intent
+                    if (intent.action == HookLauncher.ACTION_RECEIVE_LAUNCHER_CONFIG)
+                        it.result = Unit
+                }
         }.onFailure {
             log(TAG, "ActivityManagerService checkBroadcastFromSystem fail")
         }
 
         runCatching {
-            findMethod("com.android.server.am.BroadcastController") {
-                name == "checkBroadcastFromSystem"
-            }.hookBefore {
-                val intent = it.args[0] as Intent
-                if (intent.action == HookLauncher.ACTION_RECEIVE_LAUNCHER_CONFIG)
-                    it.result = Unit
-            }
+            loadClass("com.android.server.am.BroadcastController", classLoader)
+                .findMethod { name == "checkBroadcastFromSystem" }
+                .hookBefore {
+                    val intent = it.args[0] as Intent
+                    if (intent.action == HookLauncher.ACTION_RECEIVE_LAUNCHER_CONFIG)
+                        it.result = Unit
+                }
         }.onFailure {
             log(TAG, "BroadcastController checkBroadcastFromSystem fail")
         }
 
         try {
-            val clazz = XposedHelpers.findClass(
-                "com.android.server.wm.InputMonitor",
-                lpparam.classLoader
-            )
-
-            findAndHookMethod(
-                clazz,
-                "requestFocus",
-                android.os.IBinder::class.java,
-                String::class.java,
-                object : XC_MethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
-                        val thisObject = param.thisObject
-                        val displayId = XposedHelpers.getIntField(thisObject, "mDisplayId")
-                        YAMFManager.currentDisplayId = displayId
-                    }
+            loadClass("com.android.server.wm.InputMonitor", classLoader)
+                .findAllMethods {
+                    name == "requestFocus" &&
+                        parameterTypes[0] == IBinder::class.java &&
+                        parameterTypes[1] == String::class.java
                 }
-            )
+                .hookBefore { param ->
+                    val displayId = getIntField(param.thisObject, "mDisplayId")
+                    YAMFManager.currentDisplayId = displayId
+                }
         } catch (e: Throwable) {
-            XposedBridge.log("[XposedHook] Error hooking requestFocus: ${e.message}")
+            log(TAG, "Error hooking requestFocus: ${e.message}", e)
         }
     }
 }
