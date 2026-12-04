@@ -13,6 +13,7 @@ import android.graphics.Bitmap
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.graphics.RenderEffect
 import android.graphics.Shader
 import android.graphics.SurfaceTexture
@@ -35,6 +36,7 @@ import android.view.ViewConfiguration
 import android.view.WindowInsets
 import android.view.WindowInsetsAnimation
 import android.view.WindowManager
+import android.view.animation.DecelerateInterpolator
 import androidx.annotation.RequiresApi
 import androidx.appcompat.view.ContextThemeWrapper
 import androidx.compose.runtime.getValue
@@ -59,6 +61,7 @@ import com.mja.reyamf.manager.ui.window.AppWindowScreen
 import com.mja.reyamf.manager.utils.OverlayLifecycleOwner
 import com.mja.reyamf.manager.utils.TipUtil
 import com.mja.reyamf.xposed.utils.dpToPx
+import com.mja.reyamf.xposed.utils.vibratePhone
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -120,6 +123,13 @@ class AppWindow(
     private var isCollapsed by mutableStateOf(false)
     private var isSuperShown by mutableStateOf(false)
     private var isClosing by mutableStateOf(false)
+    private var collapsedOnRight = config.sidebarPosition
+    private var preCollapseX = 0
+    private var preCollapseY = 0
+    private var preCollapseGravity = Gravity.CENTER
+    private var collapsedLongPressJob: Job? = null
+    private var isCollapsedLongPressed = false
+    private var collapsedAnimator: ValueAnimator? = null
     private var blurBitmap by mutableStateOf<Bitmap?>(null)
     private var blurJob: Job? = null
     private var blurEpoch = 0
@@ -331,11 +341,7 @@ class AppWindow(
                         cornerRadiusDp = config.windowRoundedCorner.dp,
                         orientation = orientation,
                         onExpand = {
-                            isCollapsed = false
-                            leftBackGesture.visibility = View.VISIBLE
-                            rightBackGesture.visibility = View.VISIBLE
-                            updateWindowLayoutSize()
-                            if (!isTop) moveToTop() else YAMFManagerProxy.windowMovedToTop(displayId)
+                            expandFromCollapsed()
                         },
                         onMiniRestore = {
                             restoreMini()
@@ -356,10 +362,7 @@ class AppWindow(
                         },
                         onCollapse = {
                             hideSuperLayout {
-                                isCollapsed = true
-                                leftBackGesture.visibility = View.GONE
-                                rightBackGesture.visibility = View.GONE
-                                updateWindowLayoutSize()
+                                collapseToEdge()
                             }
                         },
                         onClose = {
@@ -781,6 +784,10 @@ class AppWindow(
         sizeAnimationJob = null
         xAnimation?.cancel()
         yAnimation?.cancel()
+        collapsedAnimator?.cancel()
+        collapsedAnimator = null
+        collapsedLongPressJob?.cancel()
+        collapsedLongPressJob = null
         velocityTracker?.recycle()
         velocityTracker = null
         injectionJob?.cancel()
@@ -1038,6 +1045,16 @@ class AppWindow(
             previewHeightDp = currentW
             updateWindowLayoutSize()
         }
+        if (isCollapsed) {
+            composeView.post {
+                if (!isDestroyed && isCollapsed) {
+                    params.x = getCollapsedEdgeX(collapsedOnRight)
+                    params.y = clampCollapsedY(params.y)
+                    runCatching { windowManager.updateViewLayout(composeView, params) }
+                    updateCollapsedGestureExclusion(true)
+                }
+            }
+        }
     }
 
     override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
@@ -1160,6 +1177,10 @@ class AppWindow(
 
     /** Handles tap (uncollapse / double-tap close) and drag+fling on the window bar. */
     private fun handleSuperBarTouch(event: MotionEvent, inMenuZone: Boolean) {
+        if (isCollapsed) {
+            handleCollapsedTouch(event)
+            return
+        }
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 xAnimation?.cancel()
@@ -1204,13 +1225,7 @@ class AppWindow(
                     }
                 } else {
                     when {
-                        isCollapsed -> {
-                            isCollapsed = false
-                            leftBackGesture.visibility = View.VISIBLE
-                            rightBackGesture.visibility = View.VISIBLE
-                            updateWindowLayoutSize()
-                            if (!isTop) moveToTop() else YAMFManagerProxy.windowMovedToTop(displayId)
-                        }
+                        isCollapsed -> expandFromCollapsed()
                         isMini -> restoreMini()
                         menuGesture -> handleMenuTap()
                         else -> handleBarTap()
@@ -1264,6 +1279,209 @@ class AppWindow(
                     .setMinValue(0F)
                     .setMaxValue((displayHeight - composeView.height).coerceAtLeast(0f))
                 yAnimation?.start()
+            }
+        }
+    }
+
+    private fun collapsedSizePx(): Int = 46.dpToPx().toInt()
+
+    private fun getScreenSizePx(): Pair<Int, Int> {
+        val bounds = windowManager.currentWindowMetrics.bounds
+        return bounds.width() to bounds.height()
+    }
+
+    private fun getCollapsedEdgeX(onRight: Boolean): Int {
+        val (screenW, _) = getScreenSizePx()
+        val halfW = collapsedSizePx() / 2
+        return if (onRight) screenW - halfW else -halfW
+    }
+
+    private fun clampCollapsedY(y: Int): Int {
+        val (_, screenH) = getScreenSizePx()
+        return y.coerceIn(0, (screenH - collapsedSizePx()).coerceAtLeast(0))
+    }
+
+    private fun updateCollapsedGestureExclusion(enabled: Boolean) {
+        composeView.post {
+            if (isDestroyed) return@post
+            runCatching {
+                composeView.systemGestureExclusionRects = if (enabled && composeView.width > 0 && composeView.height > 0) {
+                    listOf(Rect(0, 0, composeView.width, composeView.height))
+                } else {
+                    emptyList()
+                }
+            }
+        }
+    }
+
+    private fun animateCollapsedTo(targetX: Int, targetY: Int) {
+        collapsedAnimator?.cancel()
+        val startX = params.x
+        val startY = params.y
+        if (startX == targetX && startY == targetY) {
+            runCatching { windowManager.updateViewLayout(composeView, params) }
+            updateCollapsedGestureExclusion(true)
+            return
+        }
+        collapsedAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 220L
+            interpolator = DecelerateInterpolator()
+            addUpdateListener { anim ->
+                if (isDestroyed || !isCollapsed) return@addUpdateListener
+                val fraction = anim.animatedValue as Float
+                params.x = (startX + (targetX - startX) * fraction).toInt()
+                params.y = (startY + (targetY - startY) * fraction).toInt()
+                runCatching { windowManager.updateViewLayout(composeView, params) }
+                if (fraction >= 1f) {
+                    updateCollapsedGestureExclusion(true)
+                }
+            }
+            start()
+        }
+    }
+
+    private fun collapseToEdge() {
+        if (isDestroyed || isCollapsed) return
+        collapsedAnimator?.cancel()
+        xAnimation?.cancel()
+        yAnimation?.cancel()
+        imeAnimator?.cancel()
+
+        preCollapseX = params.x
+        preCollapseY = params.y
+        preCollapseGravity = params.gravity
+
+        val loc = IntArray(2)
+        composeView.getLocationOnScreen(loc)
+
+        params.gravity = Gravity.TOP or Gravity.START
+        params.x = loc[0]
+        params.y = clampCollapsedY(loc[1])
+
+        isCollapsed = true
+        leftBackGesture.visibility = View.GONE
+        rightBackGesture.visibility = View.GONE
+        params.width = WindowManager.LayoutParams.WRAP_CONTENT
+        runCatching { windowManager.updateViewLayout(composeView, params) }
+
+        animateCollapsedTo(getCollapsedEdgeX(collapsedOnRight), params.y)
+    }
+
+    private fun expandFromCollapsed() {
+        if (isDestroyed || !isCollapsed) return
+        collapsedLongPressJob?.cancel()
+        collapsedLongPressJob = null
+        collapsedAnimator?.cancel()
+        collapsedAnimator = null
+        isCollapsedLongPressed = false
+
+        isCollapsed = false
+        params.gravity = preCollapseGravity
+        params.x = preCollapseX
+        params.y = preCollapseY
+        leftBackGesture.visibility = View.VISIBLE
+        rightBackGesture.visibility = View.VISIBLE
+        params.width = computeTargetWindowWidthPx()
+        runCatching { windowManager.updateViewLayout(composeView, params) }
+        updateCollapsedGestureExclusion(false)
+        if (!isTop) moveToTop() else YAMFManagerProxy.windowMovedToTop(displayId)
+    }
+
+    private fun handleCollapsedTouch(event: MotionEvent) {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                collapsedAnimator?.cancel()
+                collapsedLongPressJob?.cancel()
+                dragStartX = params.x
+                dragStartY = params.y
+                downRawX = event.rawX
+                downRawY = event.rawY
+                isDraggingBar = false
+                isCollapsedLongPressed = false
+                velocityTracker?.recycle()
+                velocityTracker = VelocityTracker.obtain()?.apply {
+                    addScreenEvent(event)
+                }
+                collapsedLongPressJob = CoroutineScope(Dispatchers.Main).launch {
+                    delay(200)
+                    if (!isDestroyed && isCollapsed) {
+                        isCollapsedLongPressed = true
+                        vibratePhone(context)
+                    }
+                }
+            }
+            MotionEvent.ACTION_MOVE -> {
+                velocityTracker?.addScreenEvent(event)
+                val dx = event.rawX - downRawX
+                val dy = event.rawY - downRawY
+                if (!isDraggingBar && (kotlin.math.abs(dx) > touchSlop || kotlin.math.abs(dy) > touchSlop)) {
+                    isDraggingBar = true
+                    if (!isCollapsedLongPressed) {
+                        collapsedLongPressJob?.cancel()
+                        collapsedLongPressJob = null
+                    }
+                }
+                if (isDraggingBar) {
+                    if (isCollapsedLongPressed) {
+                        params.x = (dragStartX + dx).toInt()
+                        params.y = clampCollapsedY((dragStartY + dy).toInt())
+                    } else {
+                        params.x = dragStartX
+                        params.y = clampCollapsedY((dragStartY + dy).toInt())
+                    }
+                    runCatching { windowManager.updateViewLayout(composeView, params) }
+                }
+            }
+            MotionEvent.ACTION_UP -> {
+                collapsedLongPressJob?.cancel()
+                collapsedLongPressJob = null
+                val tracker = velocityTracker
+                velocityTracker = null
+                if (isDraggingBar) {
+                    isDraggingBar = false
+                    if (isCollapsedLongPressed) {
+                        var vx = 0f
+                        var vy = 0f
+                        if (tracker != null && event.source != InputDevice.SOURCE_MOUSE) {
+                            tracker.addScreenEvent(event)
+                            tracker.computeCurrentVelocity(1000)
+                            vx = tracker.xVelocity
+                            vy = tracker.yVelocity
+                        }
+                        val tossVelocityPx = 350.dpToPx()
+                        val (screenW, _) = getScreenSizePx()
+                        val centerX = params.x + collapsedSizePx() / 2f
+                        collapsedOnRight = when {
+                            vx >= tossVelocityPx -> true
+                            vx <= -tossVelocityPx -> false
+                            else -> centerX >= screenW / 2f
+                        }
+                        val targetY = clampCollapsedY((params.y + vy * 0.08f).toInt())
+                        animateCollapsedTo(getCollapsedEdgeX(collapsedOnRight), targetY)
+                    } else {
+                        updateCollapsedGestureExclusion(true)
+                    }
+                } else {
+                    if (!isCollapsedLongPressed) {
+                        expandFromCollapsed()
+                    } else {
+                        animateCollapsedTo(getCollapsedEdgeX(collapsedOnRight), params.y)
+                    }
+                }
+                isCollapsedLongPressed = false
+                tracker?.recycle()
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                collapsedLongPressJob?.cancel()
+                collapsedLongPressJob = null
+                val wasLongPressed = isCollapsedLongPressed
+                isDraggingBar = false
+                isCollapsedLongPressed = false
+                velocityTracker?.recycle()
+                velocityTracker = null
+                if (wasLongPressed) {
+                    animateCollapsedTo(getCollapsedEdgeX(collapsedOnRight), params.y)
+                }
             }
         }
     }
