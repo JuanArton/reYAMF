@@ -244,11 +244,17 @@ class AppWindow(
             if (orientation == 0) {
                 gravity = Gravity.CENTER
                 y = -80.dpToPx().toInt() + cascadeOffset
+                x = cascadeOffset
             } else {
                 gravity = Gravity.TOP or Gravity.START
                 y = cascadeOffset
+                x = if (config.sidebarPosition) {
+                    val displayWidth = context.resources.displayMetrics.widthPixels
+                    (displayWidth - computeTargetWindowWidthPx() - cascadeOffset).coerceAtLeast(0)
+                } else {
+                    cascadeOffset
+                }
             }
-            x = cascadeOffset
         }
 
         paramsBg = WindowManager.LayoutParams(
