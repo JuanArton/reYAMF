@@ -9,6 +9,7 @@ import android.view.Display
 import android.view.Surface
 import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
+import com.mja.reyamf.common.runMain
 import com.mja.reyamf.manager.services.YAMFManagerProxy
 import com.mja.reyamf.xposed.IWindowClient
 import kotlinx.coroutines.Dispatchers
@@ -18,6 +19,24 @@ class WindowService : LifecycleService() {
 
     companion object {
         const val TAG = "reYAMF_WindowService"
+        @Volatile
+        private var instance: WindowService? = null
+
+        fun getCollapsedEdgeObstacles(excludeDisplayId: Int, onRight: Boolean): List<IntRange> {
+            val service = instance ?: return emptyList()
+            return service.activeWindows.values
+                .mapNotNull { window ->
+                    if (window.displayId == excludeDisplayId) null
+                    else window.getCollapsedVerticalRange(onRight)
+                }
+        }
+
+        fun repositionCollapsedWindows() {
+            val service = instance ?: return
+            runMain {
+                service.activeWindows.values.forEach { it.avoidSidebarOverlap() }
+            }
+        }
     }
 
     private val activeWindows = mutableMapOf<Int, AppWindow>()
@@ -98,6 +117,7 @@ class WindowService : LifecycleService() {
 
     override fun onCreate() {
         super.onCreate()
+        instance = this
         isServiceDestroyed = false
         YAMFManagerProxy.addServiceConnectedListener(serviceConnectedListener)
     }
@@ -111,6 +131,7 @@ class WindowService : LifecycleService() {
     }
 
     override fun onDestroy() {
+        if (instance === this) instance = null
         isServiceDestroyed = true
         YAMFManagerProxy.removeServiceConnectedListener(serviceConnectedListener)
         runCatching {

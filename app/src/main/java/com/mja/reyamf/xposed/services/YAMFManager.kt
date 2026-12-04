@@ -458,15 +458,29 @@ object YAMFManager : IYAMFManager.Stub() {
                     }
                 } else {
                     val activityManager = systemContext.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-                    val runningTasks = activityManager.getRunningTasks(5)
+                    val runningTasks = activityManager.getRunningTasks(10)
                     for (task in runningTasks) {
                         if (task.taskId == taskInfo.taskId) {
-                            packageName = task.baseActivity?.packageName
+                            packageName = task.baseActivity?.packageName ?: task.topActivity?.packageName
                             task.taskDescription?.let { td ->
                                 backgroundColor = td.backgroundColor
                                 statusBarColor = td.backgroundColor
                                 navigationBarColor = td.backgroundColor
+                                iconBitmap = runCatching { td.icon }.getOrNull()
                             }
+                            break
+                        }
+                    }
+                    if (packageName == null) {
+                        packageName = taskInfo.baseActivity?.packageName ?: taskInfo.topActivity?.packageName
+                    }
+                    val targetActivity = taskInfo.topActivity ?: taskInfo.baseActivity
+                    if (iconBitmap == null && targetActivity != null) {
+                        runCatching {
+                            val activityInfo = (Instances.iPackageManager as IPackageManagerHidden)
+                                .getActivityInfoCompat(targetActivity, 0, taskInfo.getObjectAs("userId"))
+                            val drawable = activityInfo.loadIcon(Instances.packageManager)
+                            iconBitmap = drawableToBitmap(drawable)
                         }
                     }
                 }

@@ -245,6 +245,7 @@ class SidebarMenuService : LifecycleService() {
 
     private fun killSidebar() {
         SidebarGestureBridge.reset()
+        SidebarService.clearPillBounds()
         try {
             windowManager.removeView(composeView)
             stopSelf()

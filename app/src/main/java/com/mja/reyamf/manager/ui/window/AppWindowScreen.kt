@@ -169,7 +169,7 @@ fun AppWindowScreen(
                             shape = RoundedCornerShape(cornerRadiusDp + 2.dp)
                         )
                         .padding(2.dp)
-                        .size(42.dp)
+                        .size(54.dp)
                         .clip(RoundedCornerShape(cornerRadiusDp))
                         .background(MaterialTheme.colorScheme.surface)
                         .pointerInteropFilter { event -> onSuperTouch(event, false) }

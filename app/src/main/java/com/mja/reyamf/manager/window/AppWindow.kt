@@ -17,7 +17,7 @@ import android.graphics.Rect
 import android.graphics.RenderEffect
 import android.graphics.Shader
 import android.graphics.SurfaceTexture
-import android.graphics.drawable.BitmapDrawable
+import androidx.core.graphics.drawable.toBitmap
 import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Bundle
@@ -903,10 +903,11 @@ class AppWindow(
 
         if (iconBitmap != null) {
             taskIcon = iconBitmap
-        } else if (packageName != null) {
+        } else if (!packageName.isNullOrBlank()) {
+            val iconSizePx = 48.dpToPx().toInt().coerceAtLeast(1)
             val drawable = runCatching { context.packageManager.getApplicationIcon(packageName) }.getOrNull()
-            if (drawable is BitmapDrawable) {
-                taskIcon = drawable.bitmap
+            if (drawable != null) {
+                taskIcon = drawable.toBitmap(iconSizePx, iconSizePx)
             }
         }
     }
@@ -1049,7 +1050,7 @@ class AppWindow(
             composeView.post {
                 if (!isDestroyed && isCollapsed) {
                     params.x = getCollapsedEdgeX(collapsedOnRight)
-                    params.y = clampCollapsedY(params.y)
+                    params.y = resolveNonOverlappingCollapsedY(params.y, collapsedOnRight)
                     runCatching { windowManager.updateViewLayout(composeView, params) }
                     updateCollapsedGestureExclusion(true)
                 }
@@ -1283,7 +1284,7 @@ class AppWindow(
         }
     }
 
-    private fun collapsedSizePx(): Int = 46.dpToPx().toInt()
+    private fun collapsedSizePx(): Int = 58.dpToPx().toInt()
 
     private fun getScreenSizePx(): Pair<Int, Int> {
         val bounds = windowManager.currentWindowMetrics.bounds
@@ -1296,9 +1297,89 @@ class AppWindow(
         return if (onRight) screenW - halfW else -halfW
     }
 
+    private fun getCollapsedScreenYOffset(): Int {
+        if (isCollapsed && ::composeView.isInitialized && composeView.isAttachedToWindow) {
+            val loc = IntArray(2)
+            composeView.getLocationOnScreen(loc)
+            return loc[1] - params.y
+        }
+        return windowManager.currentWindowMetrics.windowInsets
+            .getInsetsIgnoringVisibility(WindowInsets.Type.statusBars() or WindowInsets.Type.displayCutout())
+            .top
+    }
+
     private fun clampCollapsedY(y: Int): Int {
+        val sizePx = collapsedSizePx()
         val (_, screenH) = getScreenSizePx()
-        return y.coerceIn(0, (screenH - collapsedSizePx()).coerceAtLeast(0))
+        val yOffset = getCollapsedScreenYOffset()
+        val minScreenY = yOffset
+        val maxScreenY = (screenH - sizePx).coerceAtLeast(minScreenY)
+        return (y + yOffset).coerceIn(minScreenY, maxScreenY) - yOffset
+    }
+
+    fun getCollapsedVerticalRange(onRight: Boolean): IntRange? {
+        if (!isCollapsed || isDestroyed || collapsedOnRight != onRight) return null
+        val screenY = params.y + getCollapsedScreenYOffset()
+        return screenY..(screenY + collapsedSizePx())
+    }
+
+    fun avoidSidebarOverlap() {
+        if (!isCollapsed || isDestroyed || isDraggingBar) return
+        val targetY = resolveNonOverlappingCollapsedY(params.y, collapsedOnRight)
+        if (targetY != params.y) {
+            animateCollapsedTo(getCollapsedEdgeX(collapsedOnRight), targetY)
+        }
+    }
+
+    private fun resolveNonOverlappingCollapsedY(desiredParamsY: Int, onRight: Boolean): Int {
+        val sizePx = collapsedSizePx()
+        val (_, screenH) = getScreenSizePx()
+        val yOffset = getCollapsedScreenYOffset()
+        val minScreenY = yOffset
+        val maxScreenY = (screenH - sizePx).coerceAtLeast(minScreenY)
+        val desiredScreenY = (desiredParamsY + yOffset).coerceIn(minScreenY, maxScreenY)
+        val gapPx = 8.dpToPx().toInt()
+
+        val rawForbidden = mutableListOf<IntRange>()
+        SidebarService.getPillBounds()?.let { pill ->
+            if (pill.onRight == onRight) {
+                rawForbidden.add((pill.topY - gapPx)..(pill.bottomY + gapPx))
+            }
+        }
+        WindowService.getCollapsedEdgeObstacles(displayId, onRight).forEach { range ->
+            rawForbidden.add((range.first - gapPx)..(range.last + gapPx))
+        }
+        if (rawForbidden.isEmpty()) return desiredScreenY - yOffset
+
+        rawForbidden.sortBy { it.first }
+        val merged = mutableListOf<IntRange>()
+        for (range in rawForbidden) {
+            val last = merged.lastOrNull()
+            if (last == null || range.first > last.last) {
+                merged.add(range)
+            } else {
+                merged[merged.lastIndex] = last.first..maxOf(last.last, range.last)
+            }
+        }
+
+        fun overlapsAny(screenY: Int): Boolean {
+            val bottom = screenY + sizePx
+            return merged.any { f -> screenY < f.last && bottom > f.first }
+        }
+
+        if (!overlapsAny(desiredScreenY)) return desiredScreenY - yOffset
+
+        val candidates = buildList {
+            for (f in merged) {
+                val above = f.first - sizePx
+                if (above in minScreenY..maxScreenY) add(above)
+                val below = f.last
+                if (below in minScreenY..maxScreenY) add(below)
+            }
+        }.filterNot(::overlapsAny)
+
+        val chosenScreenY = candidates.minByOrNull { kotlin.math.abs(it - desiredScreenY) } ?: desiredScreenY
+        return chosenScreenY - yOffset
     }
 
     private fun updateCollapsedGestureExclusion(enabled: Boolean) {
@@ -1354,9 +1435,13 @@ class AppWindow(
         val loc = IntArray(2)
         composeView.getLocationOnScreen(loc)
 
+        val yOffset = windowManager.currentWindowMetrics.windowInsets
+            .getInsetsIgnoringVisibility(WindowInsets.Type.statusBars() or WindowInsets.Type.displayCutout())
+            .top
+
         params.gravity = Gravity.TOP or Gravity.START
         params.x = loc[0]
-        params.y = clampCollapsedY(loc[1])
+        params.y = (loc[1] - yOffset).coerceAtLeast(0)
 
         isCollapsed = true
         leftBackGesture.visibility = View.GONE
@@ -1364,7 +1449,8 @@ class AppWindow(
         params.width = WindowManager.LayoutParams.WRAP_CONTENT
         runCatching { windowManager.updateViewLayout(composeView, params) }
 
-        animateCollapsedTo(getCollapsedEdgeX(collapsedOnRight), params.y)
+        val targetY = resolveNonOverlappingCollapsedY(params.y, collapsedOnRight)
+        animateCollapsedTo(getCollapsedEdgeX(collapsedOnRight), targetY)
     }
 
     private fun expandFromCollapsed() {
@@ -1427,7 +1513,10 @@ class AppWindow(
                         params.y = clampCollapsedY((dragStartY + dy).toInt())
                     } else {
                         params.x = dragStartX
-                        params.y = clampCollapsedY((dragStartY + dy).toInt())
+                        params.y = resolveNonOverlappingCollapsedY(
+                            (dragStartY + dy).toInt(),
+                            collapsedOnRight
+                        )
                     }
                     runCatching { windowManager.updateViewLayout(composeView, params) }
                 }
@@ -1456,16 +1545,25 @@ class AppWindow(
                             vx <= -tossVelocityPx -> false
                             else -> centerX >= screenW / 2f
                         }
-                        val targetY = clampCollapsedY((params.y + vy * 0.08f).toInt())
+                        val targetY = resolveNonOverlappingCollapsedY(
+                            (params.y + vy * 0.08f).toInt(),
+                            collapsedOnRight
+                        )
                         animateCollapsedTo(getCollapsedEdgeX(collapsedOnRight), targetY)
                     } else {
-                        updateCollapsedGestureExclusion(true)
+                        val targetY = resolveNonOverlappingCollapsedY(params.y, collapsedOnRight)
+                        if (targetY != params.y) {
+                            animateCollapsedTo(getCollapsedEdgeX(collapsedOnRight), targetY)
+                        } else {
+                            updateCollapsedGestureExclusion(true)
+                        }
                     }
                 } else {
                     if (!isCollapsedLongPressed) {
                         expandFromCollapsed()
                     } else {
-                        animateCollapsedTo(getCollapsedEdgeX(collapsedOnRight), params.y)
+                        val targetY = resolveNonOverlappingCollapsedY(params.y, collapsedOnRight)
+                        animateCollapsedTo(getCollapsedEdgeX(collapsedOnRight), targetY)
                     }
                 }
                 isCollapsedLongPressed = false
@@ -1480,7 +1578,8 @@ class AppWindow(
                 velocityTracker?.recycle()
                 velocityTracker = null
                 if (wasLongPressed) {
-                    animateCollapsedTo(getCollapsedEdgeX(collapsedOnRight), params.y)
+                    val targetY = resolveNonOverlappingCollapsedY(params.y, collapsedOnRight)
+                    animateCollapsedTo(getCollapsedEdgeX(collapsedOnRight), targetY)
                 }
             }
         }

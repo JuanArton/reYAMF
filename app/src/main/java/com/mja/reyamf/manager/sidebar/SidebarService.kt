@@ -45,6 +45,7 @@ import com.mja.reyamf.manager.services.YAMFManagerProxy
 import com.mja.reyamf.manager.sidebar.SidebarMenuService.Companion.SERVICE_NOTIFICATION_ID
 import com.mja.reyamf.manager.sidebar.SidebarMenuService.Companion.SERVICE_NOTIF_CHANNEL_ID
 import com.mja.reyamf.manager.utils.OverlayLifecycleOwner
+import com.mja.reyamf.manager.window.WindowService
 import com.mja.reyamf.xposed.IAppLaunchListener
 import com.mja.reyamf.xposed.utils.vibratePhone
 import dagger.hilt.android.AndroidEntryPoint
@@ -59,6 +60,8 @@ import com.mja.reyamf.common.model.Config as YAMFConfig
 @AndroidEntryPoint
 class SidebarService : Service() {
 
+    data class SidebarPillBounds(val onRight: Boolean, val topY: Int, val bottomY: Int)
+
     companion object {
         private const val TAG = "reYAMF_SideBar"
         private const val EXPAND_DISTANCE_DP = 140f
@@ -68,6 +71,8 @@ class SidebarService : Service() {
 
         @Volatile
         private var instance: SidebarService? = null
+        @Volatile
+        private var lastPillBounds: SidebarPillBounds? = null
 
         /** Keeps the sidebar pill above AppWindow's edge back-gesture overlays. */
         fun bringToFront() {
@@ -83,6 +88,30 @@ class SidebarService : Service() {
             runMain {
                 service.applySwipeToExpand(enabled)
             }
+        }
+
+        /** Returns the current or last known screen bounds of the sidebar pill, if active. */
+        fun getPillBounds(): SidebarPillBounds? {
+            val service = instance
+            if (service != null && service.isServiceRunning && !service.isServiceDestroyed &&
+                service::composeView.isInitialized && service.composeView.isAttachedToWindow &&
+                service.composeView.height > 0
+            ) {
+                val loc = IntArray(2)
+                service.composeView.getLocationOnScreen(loc)
+                val bounds = SidebarPillBounds(
+                    onRight = service.config.sidebarPosition,
+                    topY = loc[1],
+                    bottomY = loc[1] + service.composeView.height
+                )
+                lastPillBounds = bounds
+                return bounds
+            }
+            return lastPillBounds
+        }
+
+        fun clearPillBounds() {
+            lastPillBounds = null
         }
     }
 
@@ -260,6 +289,7 @@ class SidebarService : Service() {
                 runCatching { windowManager.updateViewLayout(composeView, params) }
             }
             updateSystemGestureExclusion()
+            getPillBounds()
         }
     }
 
@@ -369,6 +399,8 @@ class SidebarService : Service() {
             params.y = initialY + dy.toInt()
             runCatching { windowManager.updateViewLayout(composeView, params) }
             updateConfigY(params.y)
+            getPillBounds()
+            WindowService.repositionCollapsedWindows()
             return true
         }
 
@@ -430,6 +462,8 @@ class SidebarService : Service() {
 
     private fun persistConfig() {
         runCatching { YAMFManagerProxy.updateConfig(gson.toJson(config)) }
+        getPillBounds()
+        WindowService.repositionCollapsedWindows()
     }
 
     private fun storeTouchs(event: MotionEvent): Boolean {
