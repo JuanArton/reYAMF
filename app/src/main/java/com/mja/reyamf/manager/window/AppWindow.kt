@@ -240,19 +240,28 @@ class AppWindow(
         }
 
         val cascadeOffset = ((displayId % 5) * 20).dpToPx().toInt()
+        val metrics = context.resources.displayMetrics
+        if (orientation == 1) {
+            val maxHeightDp = ((metrics.heightPixels / metrics.density) - 24f).coerceAtLeast(160f)
+            if (windowHeightDp.value > maxHeightDp) {
+                windowHeightDp = maxHeightDp.dp
+                previewHeightDp = maxHeightDp.dp
+            }
+        }
         params.apply {
             if (orientation == 0) {
                 gravity = Gravity.CENTER
                 y = -80.dpToPx().toInt() + cascadeOffset
                 x = cascadeOffset
             } else {
+                val sidebarMargin = 36.dpToPx().toInt()
+                val winH = (previewHeightDp.value + 4f).dpToPx().toInt()
                 gravity = Gravity.TOP or Gravity.START
-                y = cascadeOffset
+                y = cascadeOffset.coerceIn(0, (metrics.heightPixels - winH).coerceAtLeast(0))
                 x = if (config.sidebarPosition) {
-                    val displayWidth = context.resources.displayMetrics.widthPixels
-                    (displayWidth - computeTargetWindowWidthPx() - cascadeOffset).coerceAtLeast(0)
+                    (metrics.widthPixels - computeTargetWindowWidthPx() - sidebarMargin - cascadeOffset).coerceAtLeast(0)
                 } else {
-                    cascadeOffset
+                    (sidebarMargin + cascadeOffset).coerceAtMost((metrics.widthPixels - computeTargetWindowWidthPx()).coerceAtLeast(0))
                 }
             }
         }
@@ -854,6 +863,44 @@ class AppWindow(
             leftBackGesture.visibility = View.VISIBLE
             rightBackGesture.visibility = View.VISIBLE
         }
+    }
+
+    fun onScreenOrientationChanged(newOrientation: Int) {
+        if (!::composeView.isInitialized || isDestroyed) return
+        val displayMetrics = context.resources.displayMetrics
+        val screenW = displayMetrics.widthPixels
+        val screenH = displayMetrics.heightPixels
+
+        if (orientation != newOrientation) {
+            orientation = newOrientation
+        }
+
+        if (orientation == 1) {
+            val maxHeightDp = ((screenH / displayMetrics.density) - 24f).coerceAtLeast(160f)
+            if (previewHeightDp.value > maxHeightDp) {
+                windowHeightDp = maxHeightDp.dp
+                previewHeightDp = maxHeightDp.dp
+            }
+        }
+
+        val targetWidth = computeTargetWindowWidthPx()
+        if (targetWidth > 0) {
+            params.width = targetWidth
+        }
+
+        val winW = if (targetWidth > 0) targetWidth else composeView.width
+        val winH = composeView.height.takeIf { it > 0 }
+            ?: (previewHeightDp.value + (if (orientation == 0) 29f else 4f)).dpToPx().toInt()
+
+        if (params.gravity == Gravity.CENTER) {
+            params.gravity = Gravity.TOP or Gravity.START
+            params.x = (screenW - winW) / 2 + params.x
+            params.y = (screenH - winH) / 2 + params.y
+        }
+
+        params.x = params.x.coerceIn(0, (screenW - winW).coerceAtLeast(0))
+        params.y = params.y.coerceIn(0, (screenH - winH).coerceAtLeast(0))
+        runCatching { windowManager.updateViewLayout(composeView, params) }
     }
 
     fun rotate(rotation: Int) {

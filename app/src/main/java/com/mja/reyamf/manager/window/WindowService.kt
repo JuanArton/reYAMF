@@ -1,8 +1,12 @@
 package com.mja.reyamf.manager.window
 
 import android.content.Intent
+import android.content.res.Configuration
+import android.hardware.display.DisplayManager
 import android.os.Bundle
 import android.util.Log
+import android.view.Display
+import android.view.Surface
 import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
 import com.mja.reyamf.manager.services.YAMFManagerProxy
@@ -119,5 +123,16 @@ class WindowService : LifecycleService() {
         windowsToDestroy.forEach { it.onDestroy() }
         activeWindows.clear()
         super.onDestroy()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val displayManager = getSystemService(DISPLAY_SERVICE) as DisplayManager
+        val rotation = displayManager.getDisplay(Display.DEFAULT_DISPLAY)?.rotation ?: Surface.ROTATION_0
+        val newOrientation = when (rotation) {
+            Surface.ROTATION_90, Surface.ROTATION_270 -> 1
+            else -> 0
+        }
+        activeWindows.values.forEach { it.onScreenOrientationChanged(newOrientation) }
     }
 }
