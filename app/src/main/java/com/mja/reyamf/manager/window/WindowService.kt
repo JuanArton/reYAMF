@@ -79,6 +79,12 @@ class WindowService : LifecycleService() {
             }
         }
 
+        override fun onFocusedDisplayChanged(focusedDisplayId: Int) {
+            lifecycleScope.launch(Dispatchers.Main) {
+                activeWindows.values.forEach { it.onFocusedDisplayChanged(focusedDisplayId) }
+            }
+        }
+
         override fun onResetAllWindow() {
             lifecycleScope.launch(Dispatchers.Main) {
                 activeWindows.values.forEach { it.resetWindow() }

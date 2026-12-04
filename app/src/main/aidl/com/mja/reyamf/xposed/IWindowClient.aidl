@@ -13,5 +13,7 @@ interface IWindowClient {
 
     void onTopDisplayChanged(int topDisplayId);
 
+    void onFocusedDisplayChanged(int focusedDisplayId);
+
     void onResetAllWindow();
 }

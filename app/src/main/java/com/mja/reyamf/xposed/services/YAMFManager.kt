@@ -318,6 +318,31 @@ object YAMFManager : IYAMFManager.Stub() {
         windowList.add(0, id)
         currentDisplayId = id
         notifyTopDisplayChanged(id)
+        focusVirtualDisplay(id)
+    }
+
+    fun onDisplayFocused(displayId: Int) {
+        if (currentDisplayId == displayId) return
+        currentDisplayId = displayId
+        runMain {
+            notifyFocusedDisplayChanged(displayId)
+        }
+    }
+
+    private fun focusVirtualDisplay(displayId: Int) {
+        if (displayId <= 0) return
+        val token = Binder.clearCallingIdentity()
+        try {
+            runCatching {
+                Instances.iWindowManager.invokeMethod(
+                    "moveDisplayToTop",
+                    args(displayId),
+                    argTypes(Integer.TYPE)
+                )
+            }
+        } finally {
+            Binder.restoreCallingIdentity(token)
+        }
     }
 
     fun ensureWindowService() {
@@ -376,6 +401,10 @@ object YAMFManager : IYAMFManager.Stub() {
 
     fun notifyTopDisplayChanged(topDisplayId: Int) {
         forEachWindowClient { it.onTopDisplayChanged(topDisplayId) }
+    }
+
+    fun notifyFocusedDisplayChanged(focusedDisplayId: Int) {
+        forEachWindowClient { it.onFocusedDisplayChanged(focusedDisplayId) }
     }
 
     fun notifyRotationChanged(displayId: Int, rotation: Int) {
@@ -782,6 +811,7 @@ object YAMFManager : IYAMFManager.Stub() {
             if (surface != null) {
                 pendingStartCmds.remove(displayId)?.also { cmd ->
                     cmd.startAuto(displayId)
+                    focusVirtualDisplay(displayId)
                     // Eagerly seed displayPackages with the starting package or tasks on displayId
                     val pkgs = displayPackages.getOrPut(displayId) { ConcurrentHashMap.newKeySet() }
                     val cmdUserId = cmd.userId

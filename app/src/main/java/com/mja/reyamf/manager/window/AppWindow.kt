@@ -313,6 +313,7 @@ class AppWindow(
                             leftBackGesture.visibility = View.VISIBLE
                             rightBackGesture.visibility = View.VISIBLE
                             updateWindowLayoutSize()
+                            if (!isTop) moveToTop() else YAMFManagerProxy.windowMovedToTop(displayId)
                         },
                         onMiniRestore = {
                             restoreMini()
@@ -365,6 +366,7 @@ class AppWindow(
                                 (surfaceView as TextureView).surfaceTexture?.setDefaultBufferSize(wPx, hPx)
                             }
                             YAMFManagerProxy.resizeVirtualDisplay(displayId, wPx, hPx, targetDpi)
+                            if (!isTop) moveToTop() else YAMFManagerProxy.windowMovedToTop(displayId)
                         },
                         onSuperTouch = { event, inMenuZone ->
                             handleSuperBarTouch(event, inMenuZone)
@@ -658,6 +660,7 @@ class AppWindow(
         leftBackGesture.visibility = View.VISIBLE
         rightBackGesture.visibility = View.VISIBLE
         updateWindowLayoutSize()
+        if (!isTop) moveToTop() else YAMFManagerProxy.windowMovedToTop(displayId)
 
         sizeAnimationJob = CoroutineScope(Dispatchers.Main).launch {
             delay(240)
@@ -798,7 +801,7 @@ class AppWindow(
     }
 
     private fun moveToTopIfNeed(event: MotionEvent) {
-        if (event.action == MotionEvent.ACTION_UP && !isTop) {
+        if ((event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) && !isTop) {
             moveToTop()
         }
     }
@@ -829,6 +832,16 @@ class AppWindow(
             scheduleBringViewsToFront()
         }
         if (isMini || isCollapsed || !isTop) {
+            leftBackGesture.visibility = View.GONE
+            rightBackGesture.visibility = View.GONE
+        } else {
+            leftBackGesture.visibility = View.VISIBLE
+            rightBackGesture.visibility = View.VISIBLE
+        }
+    }
+
+    fun onFocusedDisplayChanged(focusedDisplayId: Int) {
+        if (isMini || isCollapsed || !isTop || focusedDisplayId != displayId) {
             leftBackGesture.visibility = View.GONE
             rightBackGesture.visibility = View.GONE
         } else {
@@ -1017,6 +1030,7 @@ class AppWindow(
                             leftBackGesture.visibility = View.VISIBLE
                             rightBackGesture.visibility = View.VISIBLE
                             updateWindowLayoutSize()
+                            if (!isTop) moveToTop() else YAMFManagerProxy.windowMovedToTop(displayId)
                         }
                         isMini -> restoreMini()
                         menuGesture -> handleMenuTap()

@@ -90,7 +90,7 @@ object HookSystem {
                 }
                 .hookBefore { param ->
                     val displayId = getIntField(param.thisObject, "mDisplayId")
-                    YAMFManager.currentDisplayId = displayId
+                    YAMFManager.onDisplayFocused(displayId)
                 }
         } catch (e: Throwable) {
             log(TAG, "Error hooking requestFocus: ${e.message}", e)
