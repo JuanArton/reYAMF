@@ -67,7 +67,7 @@ class WindowService : LifecycleService() {
         override fun onTaskRemoved(displayId: Int) {
             Log.d(TAG, "onTaskRemoved: displayId=$displayId")
             lifecycleScope.launch(Dispatchers.Main) {
-                activeWindows[displayId]?.onDestroy()
+                activeWindows[displayId]?.performClose()
             }
         }
 

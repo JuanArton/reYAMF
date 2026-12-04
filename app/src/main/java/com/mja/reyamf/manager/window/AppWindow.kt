@@ -750,9 +750,12 @@ class AppWindow(
         }
     }
 
-    private fun performClose() {
+    fun performClose() {
+        if (isClosing || isDestroyed) return
         sizeAnimationJob?.cancel()
         sizeAnimationJob = null
+        leftBackGesture.visibility = View.GONE
+        rightBackGesture.visibility = View.GONE
         if (config.animationSpeed <= 0f) {
             onDestroy()
         } else {
