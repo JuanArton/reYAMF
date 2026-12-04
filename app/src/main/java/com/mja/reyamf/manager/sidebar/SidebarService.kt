@@ -14,6 +14,7 @@ import android.view.Display
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.Surface
+import android.view.VelocityTracker
 import android.view.ViewConfiguration
 import android.view.WindowManager
 import androidx.appcompat.view.ContextThemeWrapper
@@ -60,6 +61,10 @@ class SidebarService : Service() {
 
     companion object {
         private const val TAG = "reYAMF_SideBar"
+        private const val EXPAND_DISTANCE_DP = 140f
+        private const val FAST_FLING_VELOCITY_DP = 400f
+        private const val CANCEL_FLING_VELOCITY_DP = -250f
+        private const val COMMIT_PROGRESS_THRESHOLD = 0.35f
 
         @Volatile
         private var instance: SidebarService? = null
@@ -104,8 +109,9 @@ class SidebarService : Service() {
     @Volatile
     private var isServiceDestroyed = false
     private var isSwipeToExpandEnabled = true
-    private var expandedBySwipe = false
+    private var isInteractiveDragging = false
     private var movedBeyondTapSlop = false
+    private var velocityTracker: VelocityTracker? = null
     private val touchSlop by lazy { ViewConfiguration.get(this).scaledTouchSlop.toFloat() }
 
     private val appLaunchListener = object : IAppLaunchListener.Stub() {
@@ -298,7 +304,12 @@ class SidebarService : Service() {
             persistConfig()
             updateSystemGestureExclusion()
         }
-        expandedBySwipe = false
+        if (isInteractiveDragging) {
+            SidebarGestureBridge.finishDrag(commit = false)
+            if (::composeView.isInitialized) composeView.alpha = 1f
+        }
+        recycleVelocityTracker()
+        isInteractiveDragging = false
         movedBeyondTapSlop = false
     }
 
@@ -306,22 +317,45 @@ class SidebarService : Service() {
         job?.cancel()
         val wasMovable = movable
         movable = false
+        val tracker = velocityTracker
+        velocityTracker = null
+
         if (wasMovable) {
             persistConfig()
             updateSystemGestureExclusion()
-        } else if (!expandedBySwipe) {
-            val isRight = config.sidebarPosition
+        } else if (isInteractiveDragging) {
+            var inwardVelocity = 0f
+            if (tracker != null) {
+                addScreenVelocityEvent(tracker, event)
+                tracker.computeCurrentVelocity(1000)
+                inwardVelocity = if (config.sidebarPosition) -tracker.xVelocity else tracker.xVelocity
+            }
+            val progress = SidebarGestureBridge.dragProgress
+            val isFastInwardSwipe = inwardVelocity >= FAST_FLING_VELOCITY_DP.dpToPx()
+            val isFastOutwardSwipe = inwardVelocity <= CANCEL_FLING_VELOCITY_DP.dpToPx()
+            val shouldCommit = !isFastOutwardSwipe &&
+                (isFastInwardSwipe || progress >= COMMIT_PROGRESS_THRESHOLD)
+
+            SidebarGestureBridge.finishDrag(commit = shouldCommit)
+            if (shouldCommit) {
+                vibratePhone(this)
+                stopService()
+                swipeX = 0
+            } else {
+                if (::composeView.isInitialized) composeView.alpha = 1f
+            }
+        } else if (!isSwipeToExpandEnabled) {
             val absDx = abs(event.rawX - initialTouchX)
             val absDy = abs(event.rawY - initialTouchY)
-            val inwardDx = if (isRight) (initialTouchX - event.rawX) else (event.rawX - initialTouchX)
             val isTap = !movedBeyondTapSlop && absDx <= touchSlop && absDy <= touchSlop
-            val isSwipeIn = inwardDx >= 30.dpToPx() && inwardDx > absDy
-            val shouldExpand = if (isSwipeToExpandEnabled) isSwipeIn else isTap
-            if (shouldExpand) {
+            if (isTap) {
+                SidebarGestureBridge.beginTapOpen()
                 expandSidebar()
             }
         }
-        expandedBySwipe = false
+
+        tracker?.recycle()
+        isInteractiveDragging = false
         movedBeyondTapSlop = false
         return true
     }
@@ -345,11 +379,20 @@ class SidebarService : Service() {
             movedBeyondTapSlop = true
         }
 
-        if (isSwipeToExpandEnabled && !expandedBySwipe) {
+        if (isSwipeToExpandEnabled) {
+            velocityTracker?.let { addScreenVelocityEvent(it, event) }
             val inwardDx = if (config.sidebarPosition) -dx else dx
-            if (inwardDx >= 30.dpToPx() && inwardDx > absDy) {
-                expandedBySwipe = true
-                expandSidebar()
+            if (!isInteractiveDragging && inwardDx > touchSlop && inwardDx > absDy) {
+                isInteractiveDragging = true
+                val initialProgress = ((inwardDx - touchSlop) / EXPAND_DISTANCE_DP.dpToPx())
+                    .coerceIn(0f, 1.06f)
+                SidebarGestureBridge.beginDrag(initialProgress)
+                if (::composeView.isInitialized) composeView.alpha = 0f
+                startService(Intent(this, SidebarMenuService::class.java))
+            } else if (isInteractiveDragging) {
+                val progress = ((inwardDx - touchSlop) / EXPAND_DISTANCE_DP.dpToPx())
+                    .coerceIn(0f, 1.06f)
+                SidebarGestureBridge.updateDrag(progress)
             }
         }
         return true
@@ -360,6 +403,18 @@ class SidebarService : Service() {
         startService(Intent(this, SidebarMenuService::class.java))
         stopService()
         swipeX = 0
+    }
+
+    private fun addScreenVelocityEvent(tracker: VelocityTracker, event: MotionEvent) {
+        val copy = MotionEvent.obtain(event)
+        copy.setLocation(event.rawX, event.rawY)
+        tracker.addMovement(copy)
+        copy.recycle()
+    }
+
+    private fun recycleVelocityTracker() {
+        velocityTracker?.recycle()
+        velocityTracker = null
     }
 
     private fun updateConfigY(y: Int) {
@@ -378,8 +433,19 @@ class SidebarService : Service() {
     }
 
     private fun storeTouchs(event: MotionEvent): Boolean {
-        expandedBySwipe = false
+        isInteractiveDragging = false
         movedBeyondTapSlop = false
+        if (::composeView.isInitialized) {
+            val loc = IntArray(2)
+            composeView.getLocationOnScreen(loc)
+            SidebarGestureBridge.pillTopOnScreenY = loc[1]
+        }
+        recycleVelocityTracker()
+        if (isSwipeToExpandEnabled) {
+            velocityTracker = VelocityTracker.obtain()?.also {
+                addScreenVelocityEvent(it, event)
+            }
+        }
         startCounter()
         initialX = params.x
         initialY = params.y
@@ -451,6 +517,7 @@ class SidebarService : Service() {
     override fun onDestroy() {
         if (instance === this) instance = null
         isServiceRunning = false
+        recycleVelocityTracker()
         unregisterAppLaunchListener()
         try {
             windowManager.removeView(composeView)

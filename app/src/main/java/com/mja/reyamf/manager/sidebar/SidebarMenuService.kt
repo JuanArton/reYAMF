@@ -129,6 +129,9 @@ class SidebarMenuService : LifecycleService() {
                         },
                         onDismiss = {
                             hideMenu()
+                        },
+                        onCancelDrag = {
+                            cancelDrag()
                         }
                     )
                 }
@@ -150,7 +153,7 @@ class SidebarMenuService : LifecycleService() {
         val isLandscape = rotation == Surface.ROTATION_90 || rotation == Surface.ROTATION_270
         val position = if (!isLandscape) config.portraitY else config.landscapeY
         yOffsetPx = (Resources.getSystem().displayMetrics.heightPixels / 2 + position) -
-                (75 * resources.displayMetrics.density).toInt()
+                (37.5f * resources.displayMetrics.density).toInt()
     }
 
     private fun loadSidebarApps() {
@@ -217,7 +220,18 @@ class SidebarMenuService : LifecycleService() {
         }
     }
 
+    private fun cancelDrag() {
+        SidebarGestureBridge.reset()
+        try {
+            windowManager.removeView(composeView)
+            stopSelf()
+        } catch (e: Exception) {
+            Log.d("reYAMF", "Sidebar drag cancelled: ${e.message}")
+        }
+    }
+
     private fun hideMenu() {
+        SidebarGestureBridge.reset()
         vibratePhone(this)
         try {
             windowManager.removeView(composeView)
@@ -230,6 +244,7 @@ class SidebarMenuService : LifecycleService() {
     }
 
     private fun killSidebar() {
+        SidebarGestureBridge.reset()
         try {
             windowManager.removeView(composeView)
             stopSelf()
