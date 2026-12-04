@@ -32,6 +32,8 @@ import android.view.TextureView
 import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.WindowInsets
+import android.view.WindowInsetsAnimation
 import android.view.WindowManager
 import androidx.annotation.RequiresApi
 import androidx.appcompat.view.ContextThemeWrapper
@@ -109,6 +111,7 @@ class AppWindow(
     private lateinit var composeView: ComposeView
     private lateinit var leftBackGesture: View
     private lateinit var rightBackGesture: View
+    private lateinit var imeProbeView: View
 
     private val surfaceOnTouchListener = SurfaceOnTouchListener()
     private val surfaceOnGenericMotionListener = SurfaceOnGenericMotionListener()
@@ -154,6 +157,10 @@ class AppWindow(
     private val DOUBLE_CLICK_TIME_DELTA: Long = 300
     private var isDestroyed = false
     private var isTop = true
+    private var preImeY: Int? = null
+    private var preImeTopY: Int? = null
+    private var preImeGravity: Int? = null
+    private var imeAnimator: ValueAnimator? = null
     private var isReordering = false
     private var isAnimatingSize = false
     private var sizeAnimationJob: Job? = null
@@ -395,6 +402,55 @@ class AppWindow(
 
         params.width = computeTargetWindowWidthPx()
         windowManager.addView(composeView, params)
+
+        val imeProbeParams = WindowManager.LayoutParams(
+            0,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                    WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            fitInsetsTypes = 0
+            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            gravity = Gravity.START or Gravity.TOP
+        }
+        imeProbeView = View(themedContext).apply {
+            setOnApplyWindowInsetsListener { v, insets ->
+                val imeBottom = if (insets.isVisible(WindowInsets.Type.ime())) {
+                    insets.getInsets(WindowInsets.Type.ime()).bottom
+                } else {
+                    0
+                }
+                val statusBarTop = insets.getInsets(WindowInsets.Type.statusBars()).top
+                handleImeInsetsChanged(imeBottom, statusBarTop, v.height)
+                v.onApplyWindowInsets(insets)
+            }
+            setWindowInsetsAnimationCallback(object : WindowInsetsAnimation.Callback(DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
+                override fun onProgress(
+                    insets: WindowInsets,
+                    runningAnimations: MutableList<WindowInsetsAnimation>
+                ): WindowInsets {
+                    val imeBottom = insets.getInsets(WindowInsets.Type.ime()).bottom
+                    val statusBarTop = insets.getInsets(WindowInsets.Type.statusBars()).top
+                    handleImeInsetsChanged(imeBottom, statusBarTop, height)
+                    return insets
+                }
+
+                override fun onEnd(animation: WindowInsetsAnimation) {
+                    if ((animation.typeMask and WindowInsets.Type.ime()) != 0) {
+                        val rootInsets = rootWindowInsets ?: return
+                        val imeBottom = rootInsets.getInsets(WindowInsets.Type.ime()).bottom
+                        val statusBarTop = rootInsets.getInsets(WindowInsets.Type.statusBars()).top
+                        handleImeInsetsChanged(imeBottom, statusBarTop, height)
+                    }
+                }
+            })
+        }
+        windowManager.addView(imeProbeView, imeProbeParams)
         SidebarService.bringToFront()
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -483,6 +539,8 @@ class AppWindow(
     private fun animateGpuBlurTo(target: Float) {
         gpuBlurAnimator?.cancel()
         gpuBlurAnimator = null
+        imeAnimator?.cancel()
+        imeAnimator = null
         if (isDestroyed) return
         gpuBlurAnimator = ValueAnimator.ofFloat(gpuBlurRadiusPx, target).apply {
             duration = if (target > 0f) GPU_BLUR_ANIM_IN_MS else GPU_BLUR_ANIM_OUT_MS
@@ -713,6 +771,8 @@ class AppWindow(
 
         gpuBlurAnimator?.cancel()
         gpuBlurAnimator = null
+        imeAnimator?.cancel()
+        imeAnimator = null
         stopLiveBlur(recycleNow = true)
         sizeAnimationJob?.cancel()
         sizeAnimationJob = null
@@ -727,6 +787,7 @@ class AppWindow(
         runCatching { windowManager.removeView(composeView) }
         runCatching { windowManager.removeView(leftBackGesture) }
         runCatching { windowManager.removeView(rightBackGesture) }
+        runCatching { windowManager.removeView(imeProbeView) }
         YAMFManagerProxy.destroyWindow(displayId)
         lifecycleOwner?.destroy()
         lifecycleOwner = null
@@ -865,8 +926,66 @@ class AppWindow(
         }
     }
 
+    private fun handleImeInsetsChanged(imeBottom: Int, statusBarTop: Int, probeHeight: Int) {
+        if (!::composeView.isInitialized || isDestroyed || isMini || isCollapsed) return
+        val screenH = probeHeight.takeIf { it > 0 }
+            ?: windowManager.currentWindowMetrics.bounds.height()
+        val winH = composeView.height.takeIf { it > 0 }
+            ?: (previewHeightDp.value + (if (orientation == 0) 29f else 4f)).dpToPx().toInt()
+
+        if (imeBottom > 0) {
+            val probeLoc = IntArray(2)
+            imeProbeView.getLocationOnScreen(probeLoc)
+            val imeTop = probeLoc[1] + screenH - imeBottom
+            val padding = 8.dpToPx().toInt()
+            if (preImeY == null) {
+                val loc = IntArray(2)
+                composeView.getLocationOnScreen(loc)
+                val currentTopY = loc[1]
+                if (currentTopY + winH <= imeTop) return
+                preImeY = params.y
+                preImeTopY = currentTopY
+                preImeGravity = params.gravity
+            }
+            val originY = preImeY ?: return
+            val originTopY = preImeTopY ?: return
+            if (preImeGravity != params.gravity) return
+            val desiredTopY = (imeTop - winH - padding).coerceAtLeast(statusBarTop)
+            val shiftFromOrigin = (originTopY - desiredTopY).coerceAtLeast(0)
+            animateWindowY(originY - shiftFromOrigin)
+        } else {
+            val savedY = preImeY ?: return
+            val savedGravity = preImeGravity
+            preImeY = null
+            preImeTopY = null
+            preImeGravity = null
+            if (savedGravity == params.gravity) {
+                animateWindowY(savedY)
+            }
+        }
+    }
+
+    private fun animateWindowY(targetY: Int) {
+        if (params.y == targetY) return
+        imeAnimator?.cancel()
+        imeAnimator = ValueAnimator.ofInt(params.y, targetY).apply {
+            duration = 200L
+            addUpdateListener {
+                if (!isDestroyed && ::composeView.isInitialized && composeView.isAttachedToWindow) {
+                    params.y = it.animatedValue as Int
+                    runCatching { windowManager.updateViewLayout(composeView, params) }
+                }
+            }
+            start()
+        }
+    }
+
     fun onScreenOrientationChanged(newOrientation: Int) {
         if (!::composeView.isInitialized || isDestroyed) return
+        imeAnimator?.cancel()
+        preImeY = null
+        preImeTopY = null
+        preImeGravity = null
         val displayMetrics = context.resources.displayMetrics
         val screenW = displayMetrics.widthPixels
         val screenH = displayMetrics.heightPixels
@@ -1042,6 +1161,7 @@ class AppWindow(
             MotionEvent.ACTION_DOWN -> {
                 xAnimation?.cancel()
                 yAnimation?.cancel()
+                imeAnimator?.cancel()
                 dragStartX = params.x
                 dragStartY = params.y
                 downRawX = event.rawX
@@ -1058,6 +1178,9 @@ class AppWindow(
                 val dy = event.rawY - downRawY
                 if (!isDraggingBar && (kotlin.math.abs(dx) > touchSlop || kotlin.math.abs(dy) > touchSlop)) {
                     isDraggingBar = true
+                    preImeY = null
+                    preImeTopY = null
+                    preImeGravity = null
                 }
                 if (isDraggingBar) {
                     params.x = (dragStartX + dx).toInt()
