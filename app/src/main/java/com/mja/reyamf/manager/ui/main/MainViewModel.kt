@@ -38,14 +38,16 @@ class MainViewModel @Inject constructor(
 
     val uiState: StateFlow<MainUiState> = combine(
         settingUseCase.config,
+        settingUseCase.sidebarSwipeToExpand,
         openCount,
         activation
-    ) { config, count, act ->
+    ) { config, swipeToExpand, count, act ->
         MainUiState(
             status = act.status,
             versionText = act.versionText,
             openCount = count,
-            config = config
+            config = config,
+            sidebarSwipeToExpand = swipeToExpand
         )
     }.stateIn(
         scope = viewModelScope,
@@ -79,6 +81,11 @@ class MainViewModel @Inject constructor(
         restartSidebar(delayMillis = 1000)
     }
 
+    fun setSidebarSwipeToExpand(enabled: Boolean) {
+        settingUseCase.setSidebarSwipeToExpand(enabled)
+        SidebarService.setSwipeToExpand(enabled)
+    }
+
     fun setSidebarTransparency(percent: Int) {
         settingUseCase.updateConfig { it.copy(sidebarTransparency = percent) }
         restartSidebar(delayMillis = 500)
@@ -102,7 +109,8 @@ class MainViewModel @Inject constructor(
         status = activation.value.status,
         versionText = activation.value.versionText,
         openCount = openCount.value,
-        config = settingUseCase.config.value
+        config = settingUseCase.config.value,
+        sidebarSwipeToExpand = settingUseCase.sidebarSwipeToExpand.value
     )
 
     private fun loadActivation(): Activation {

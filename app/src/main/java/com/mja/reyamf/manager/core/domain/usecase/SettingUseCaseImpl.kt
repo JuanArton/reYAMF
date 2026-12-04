@@ -12,9 +12,14 @@ class SettingUseCaseImpl @Inject constructor(
 
     override val useAppList: StateFlow<Boolean> = settingRepository.useAppList
 
+    override val sidebarSwipeToExpand: StateFlow<Boolean> = settingRepository.sidebarSwipeToExpand
+
     override fun updateConfig(transform: (Config) -> Config) =
         settingRepository.updateConfig(transform)
 
     override fun setUseAppList(enabled: Boolean) =
         settingRepository.setUseAppList(enabled)
+
+    override fun setSidebarSwipeToExpand(enabled: Boolean) =
+        settingRepository.setSidebarSwipeToExpand(enabled)
 }

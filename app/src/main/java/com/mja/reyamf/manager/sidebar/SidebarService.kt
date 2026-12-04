@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.Service
 import android.content.Intent
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.hardware.display.DisplayManager
 import android.os.IBinder
 import android.util.Log
@@ -13,6 +14,7 @@ import android.view.Display
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.Surface
+import android.view.ViewConfiguration
 import android.view.WindowManager
 import androidx.appcompat.view.ContextThemeWrapper
 import androidx.compose.foundation.background
@@ -28,6 +30,7 @@ import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationCompat
+import androidx.preference.PreferenceManager
 import com.mja.reyamf.xposed.utils.dpToPx
 import kotlin.math.abs
 import com.juanarton.batterysense.batterymonitorservice.ServiceState
@@ -35,6 +38,7 @@ import com.juanarton.batterysense.batterymonitorservice.setServiceState
 import com.mja.reyamf.R
 import com.mja.reyamf.common.gson
 import com.mja.reyamf.common.runMain
+import com.mja.reyamf.manager.core.data.source.local.ConfigDataSource
 import com.mja.reyamf.manager.core.domain.repository.IReyamfRepository
 import com.mja.reyamf.manager.services.YAMFManagerProxy
 import com.mja.reyamf.manager.sidebar.SidebarMenuService.Companion.SERVICE_NOTIFICATION_ID
@@ -55,6 +59,8 @@ import com.mja.reyamf.common.model.Config as YAMFConfig
 class SidebarService : Service() {
 
     companion object {
+        private const val TAG = "reYAMF_SideBar"
+
         @Volatile
         private var instance: SidebarService? = null
 
@@ -63,6 +69,14 @@ class SidebarService : Service() {
             val service = instance ?: return
             runMain {
                 service.bringOverlayToFront()
+            }
+        }
+
+        /** Switches between swipe and tap expand mode without restarting the service. */
+        fun setSwipeToExpand(enabled: Boolean) {
+            val service = instance ?: return
+            runMain {
+                service.applySwipeToExpand(enabled)
             }
         }
     }
@@ -89,6 +103,10 @@ class SidebarService : Service() {
     private var isAppLaunchListenerRegistered = false
     @Volatile
     private var isServiceDestroyed = false
+    private var isSwipeToExpandEnabled = true
+    private var expandedBySwipe = false
+    private var movedBeyondTapSlop = false
+    private val touchSlop by lazy { ViewConfiguration.get(this).scaledTouchSlop.toFloat() }
 
     private val appLaunchListener = object : IAppLaunchListener.Stub() {
         override fun onAppLaunched(packageName: String?, userId: Int) {
@@ -103,7 +121,7 @@ class SidebarService : Service() {
                 YAMFManagerProxy.registerAppLaunchListener(appLaunchListener)
                 isAppLaunchListenerRegistered = true
             }.onFailure { e ->
-                Log.e("reYAMF_SideBar", "Failed to register AppLaunchListener", e)
+                Log.e(TAG, "Failed to register AppLaunchListener", e)
             }
         }
     }
@@ -127,14 +145,31 @@ class SidebarService : Service() {
         if (!isServiceRunning) {
             isServiceRunning = true
             initSidebar()
+        } else {
+            reloadConfig()
         }
         return START_STICKY
+    }
+
+    private fun reloadConfig() {
+        config = gson.fromJson(YAMFManagerProxy.configJson, YAMFConfig::class.java)
+        applySwipeToExpand(readSwipeToExpandPref())
+    }
+
+    private fun readSwipeToExpandPref(): Boolean =
+        PreferenceManager.getDefaultSharedPreferences(this)
+            .getBoolean(ConfigDataSource.KEY_SIDEBAR_SWIPE_TO_EXPAND, true)
+
+    private fun applySwipeToExpand(enabled: Boolean) {
+        isSwipeToExpandEnabled = enabled
+        updateSystemGestureExclusion()
     }
 
     @android.annotation.SuppressLint("ClickableViewAccessibility")
     private fun initSidebar() {
         val themedContext = ContextThemeWrapper(this, R.style.Theme_Reyamf)
         config = gson.fromJson(YAMFManagerProxy.configJson, YAMFConfig::class.java)
+        isSwipeToExpandEnabled = readSwipeToExpandPref()
 
         params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -201,7 +236,8 @@ class SidebarService : Service() {
         instance = this
 
         composeView.post {
-            windowManager.updateViewLayout(composeView, params)
+            runCatching { windowManager.updateViewLayout(composeView, params) }
+            updateSystemGestureExclusion()
         }
 
         composeView.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
@@ -216,6 +252,18 @@ class SidebarService : Service() {
                 orientation = newOrientation
                 params.y = targetY
                 runCatching { windowManager.updateViewLayout(composeView, params) }
+            }
+            updateSystemGestureExclusion()
+        }
+    }
+
+    private fun updateSystemGestureExclusion() {
+        if (!::composeView.isInitialized || composeView.width <= 0 || composeView.height <= 0) return
+        runCatching {
+            composeView.systemGestureExclusionRects = if (isSwipeToExpandEnabled) {
+                listOf(Rect(0, 0, composeView.width, composeView.height))
+            } else {
+                emptyList()
             }
         }
     }
@@ -235,60 +283,103 @@ class SidebarService : Service() {
                 true
             }
             MotionEvent.ACTION_CANCEL -> {
-                job?.cancel()
-                movable = false
+                handleTouchCancel()
                 true
             }
             else -> false
         }
     }
 
+    private fun handleTouchCancel() {
+        job?.cancel()
+        val wasMovable = movable
+        movable = false
+        if (wasMovable) {
+            persistConfig()
+            updateSystemGestureExclusion()
+        }
+        expandedBySwipe = false
+        movedBeyondTapSlop = false
+    }
+
     private fun openApp(event: MotionEvent): Boolean {
         job?.cancel()
         val wasMovable = movable
         movable = false
-        val isRight = config.sidebarPosition
-        val deltaY = abs(event.rawY - initialTouchY)
-        val deltaX = if (isRight) (initialTouchX - event.rawX) else (event.rawX - initialTouchX)
-        val totalDelta = abs(event.rawX - initialTouchX) + deltaY
-        val isTap = (!wasMovable && deltaY < 20.dpToPx()) || totalDelta < 15.dpToPx()
-        val isSwipeIn = deltaX > 30.dpToPx()
-        if (isTap || isSwipeIn) {
-            vibratePhone(this)
-            startService(Intent(this, SidebarMenuService::class.java))
-            stopService()
-            swipeX = 0
+        if (wasMovable) {
+            persistConfig()
+            updateSystemGestureExclusion()
+        } else if (!expandedBySwipe) {
+            val isRight = config.sidebarPosition
+            val absDx = abs(event.rawX - initialTouchX)
+            val absDy = abs(event.rawY - initialTouchY)
+            val inwardDx = if (isRight) (initialTouchX - event.rawX) else (event.rawX - initialTouchX)
+            val isTap = !movedBeyondTapSlop && absDx <= touchSlop && absDy <= touchSlop
+            val isSwipeIn = inwardDx >= 30.dpToPx() && inwardDx > absDy
+            val shouldExpand = if (isSwipeToExpandEnabled) isSwipeIn else isTap
+            if (shouldExpand) {
+                expandSidebar()
+            }
         }
+        expandedBySwipe = false
+        movedBeyondTapSlop = false
         return true
     }
 
     private fun moveSidebar(event: MotionEvent): Boolean {
         swipeX = event.rawX.toInt()
-        params.y = initialY + (event.rawY - initialTouchY).toInt()
+        val dx = event.rawX - initialTouchX
+        val dy = event.rawY - initialTouchY
 
         if (movable) {
-            windowManager.updateViewLayout(composeView, params)
+            params.y = initialY + dy.toInt()
+            runCatching { windowManager.updateViewLayout(composeView, params) }
+            updateConfigY(params.y)
+            return true
+        }
 
-            val displayManager = getSystemService(DISPLAY_SERVICE) as DisplayManager
-            val display = displayManager.getDisplay(Display.DEFAULT_DISPLAY)
+        val absDx = abs(dx)
+        val absDy = abs(dy)
+        if (absDx > touchSlop || absDy > touchSlop) {
+            job?.cancel()
+            movedBeyondTapSlop = true
+        }
 
-            display?.let {
-                when (it.rotation) {
-                    Surface.ROTATION_0, Surface.ROTATION_180 -> {
-                        config.portraitY = params.y
-                    }
-                    Surface.ROTATION_90, Surface.ROTATION_270 -> {
-                        config.landscapeY = params.y
-                    }
-                }
+        if (isSwipeToExpandEnabled && !expandedBySwipe) {
+            val inwardDx = if (config.sidebarPosition) -dx else dx
+            if (inwardDx >= 30.dpToPx() && inwardDx > absDy) {
+                expandedBySwipe = true
+                expandSidebar()
             }
-
-            YAMFManagerProxy.updateConfig(gson.toJson(config))
         }
         return true
     }
 
+    private fun expandSidebar() {
+        vibratePhone(this)
+        startService(Intent(this, SidebarMenuService::class.java))
+        stopService()
+        swipeX = 0
+    }
+
+    private fun updateConfigY(y: Int) {
+        val displayManager = getSystemService(DISPLAY_SERVICE) as DisplayManager
+        val display = displayManager.getDisplay(Display.DEFAULT_DISPLAY)
+        display?.let {
+            when (it.rotation) {
+                Surface.ROTATION_0, Surface.ROTATION_180 -> config.portraitY = y
+                Surface.ROTATION_90, Surface.ROTATION_270 -> config.landscapeY = y
+            }
+        }
+    }
+
+    private fun persistConfig() {
+        runCatching { YAMFManagerProxy.updateConfig(gson.toJson(config)) }
+    }
+
     private fun storeTouchs(event: MotionEvent): Boolean {
+        expandedBySwipe = false
+        movedBeyondTapSlop = false
         startCounter()
         initialX = params.x
         initialY = params.y
@@ -326,6 +417,7 @@ class SidebarService : Service() {
         runCatching {
             windowManager.removeViewImmediate(composeView)
             windowManager.addView(composeView, params)
+            composeView.post { updateSystemGestureExclusion() }
         }
     }
 

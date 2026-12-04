@@ -60,6 +60,7 @@
     <string name="window_rounded_corner">Window Rounded Corner</string>
     <string name="_20">20</string>
     <string name="sidebar_position">Sidebar Position</string>
+    <string name="sidebar_swipe_to_expand">Swipe to Expand Sidebar</string>
     <string name="app_added_to_sidebar">App added to sidebar</string>
     <string name="super_description">Super</string>
     <string name="animation_speed">Animation Speed</string>

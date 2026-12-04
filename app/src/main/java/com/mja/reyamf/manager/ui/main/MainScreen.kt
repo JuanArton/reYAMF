@@ -152,6 +152,7 @@ fun MainScreen(
 
                 SidebarCard(
                     config = uiState.config,
+                    swipeToExpand = uiState.sidebarSwipeToExpand,
                     viewModel = viewModel
                 )
             }
@@ -276,6 +277,7 @@ private fun InfoCard(openCount: Int) {
 @Composable
 private fun SidebarCard(
     config: Config,
+    swipeToExpand: Boolean,
     viewModel: MainViewModel
 ) {
     var transparency by remember(config.sidebarTransparency) {
@@ -331,6 +333,18 @@ private fun SidebarCard(
                         Switch(
                             checked = config.sidebarPosition,
                             onCheckedChange = viewModel::setSidebarPosition
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(stringResource(R.string.sidebar_swipe_to_expand))
+                        Switch(
+                            checked = swipeToExpand,
+                            onCheckedChange = viewModel::setSidebarSwipeToExpand
                         )
                     }
 

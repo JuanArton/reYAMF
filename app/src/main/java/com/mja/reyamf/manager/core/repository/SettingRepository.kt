@@ -18,6 +18,8 @@ class SettingRepository @Inject constructor(
 
     override val useAppList: StateFlow<Boolean> = dataSource.useAppList
 
+    override val sidebarSwipeToExpand: StateFlow<Boolean> = dataSource.sidebarSwipeToExpand
+
     private var hasLocalEdits = false
 
     init {
@@ -33,6 +35,10 @@ class SettingRepository @Inject constructor(
 
     override fun setUseAppList(enabled: Boolean) {
         dataSource.setUseAppList(enabled)
+    }
+
+    override fun setSidebarSwipeToExpand(enabled: Boolean) {
+        dataSource.setSidebarSwipeToExpand(enabled)
     }
 
     private fun reload() {

@@ -17,8 +17,9 @@ import javax.inject.Singleton
 class ConfigDataSource @Inject constructor(
     @ApplicationContext context: Context
 ) {
-    private companion object {
-        const val KEY_USE_APP_LIST = "useAppList"
+    companion object {
+        private const val KEY_USE_APP_LIST = "useAppList"
+        const val KEY_SIDEBAR_SWIPE_TO_EXPAND = "sidebarSwipeToExpand"
     }
 
     private val preferences: SharedPreferences =
@@ -30,11 +31,21 @@ class ConfigDataSource @Inject constructor(
     private val _useAppList = MutableStateFlow(preferences.getBoolean(KEY_USE_APP_LIST, true))
     val useAppList: StateFlow<Boolean> = _useAppList.asStateFlow()
 
+    private val _sidebarSwipeToExpand =
+        MutableStateFlow(preferences.getBoolean(KEY_SIDEBAR_SWIPE_TO_EXPAND, true))
+    val sidebarSwipeToExpand: StateFlow<Boolean> = _sidebarSwipeToExpand.asStateFlow()
+
     fun setUseAppList(enabled: Boolean): Boolean {
         if (_useAppList.value == enabled) return false
         _useAppList.value = enabled
         preferences.edit().putBoolean(KEY_USE_APP_LIST, enabled).apply()
         return true
+    }
+
+    fun setSidebarSwipeToExpand(enabled: Boolean) {
+        if (_sidebarSwipeToExpand.value == enabled) return
+        _sidebarSwipeToExpand.value = enabled
+        preferences.edit().putBoolean(KEY_SIDEBAR_SWIPE_TO_EXPAND, enabled).apply()
     }
 
     private fun loadConfig(): Config {

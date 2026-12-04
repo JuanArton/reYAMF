@@ -8,7 +8,11 @@ interface SettingUseCase {
 
     val useAppList: StateFlow<Boolean>
 
+    val sidebarSwipeToExpand: StateFlow<Boolean>
+
     fun updateConfig(transform: (Config) -> Config)
 
     fun setUseAppList(enabled: Boolean)
+
+    fun setSidebarSwipeToExpand(enabled: Boolean)
 }

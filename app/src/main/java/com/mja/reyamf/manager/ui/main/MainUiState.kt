@@ -6,5 +6,6 @@ data class MainUiState(
     val status: ActivationStatus = ActivationStatus.NOT_ACTIVATED,
     val versionText: String = "",
     val openCount: Int = 0,
-    val config: Config = Config()
+    val config: Config = Config(),
+    val sidebarSwipeToExpand: Boolean = true
 )
