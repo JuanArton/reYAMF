@@ -14,6 +14,10 @@ class SettingUseCaseImpl @Inject constructor(
 
     override val sidebarSwipeToExpand: StateFlow<Boolean> = settingRepository.sidebarSwipeToExpand
 
+    override val sidebarPillWidth: StateFlow<Float> = settingRepository.sidebarPillWidth
+
+    override val sidebarPillHeight: StateFlow<Int> = settingRepository.sidebarPillHeight
+
     override fun updateConfig(transform: (Config) -> Config) =
         settingRepository.updateConfig(transform)
 
@@ -22,4 +26,10 @@ class SettingUseCaseImpl @Inject constructor(
 
     override fun setSidebarSwipeToExpand(enabled: Boolean) =
         settingRepository.setSidebarSwipeToExpand(enabled)
+
+    override fun setSidebarPillWidth(dp: Float) =
+        settingRepository.setSidebarPillWidth(dp)
+
+    override fun setSidebarPillHeight(dp: Int) =
+        settingRepository.setSidebarPillHeight(dp)
 }

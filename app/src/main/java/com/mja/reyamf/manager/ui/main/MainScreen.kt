@@ -153,6 +153,8 @@ fun MainScreen(
                 SidebarCard(
                     config = uiState.config,
                     swipeToExpand = uiState.sidebarSwipeToExpand,
+                    pillWidth = uiState.sidebarPillWidth,
+                    pillHeight = uiState.sidebarPillHeight,
                     viewModel = viewModel
                 )
             }
@@ -278,16 +280,18 @@ private fun InfoCard(openCount: Int) {
 private fun SidebarCard(
     config: Config,
     swipeToExpand: Boolean,
+    pillWidth: Float,
+    pillHeight: Int,
     viewModel: MainViewModel
 ) {
     var transparency by remember(config.sidebarTransparency) {
         mutableFloatStateOf(config.sidebarTransparency.toFloat())
     }
-    var pillWidth by remember(config.sidebarPillWidth) {
-        mutableFloatStateOf(config.sidebarPillWidth)
+    var pillWidthDp by remember(pillWidth) {
+        mutableFloatStateOf(pillWidth)
     }
-    var pillHeight by remember(config.sidebarPillHeight) {
-        mutableFloatStateOf(config.sidebarPillHeight.toFloat())
+    var pillHeightDp by remember(pillHeight) {
+        mutableFloatStateOf(pillHeight.toFloat())
     }
 
     Card(
@@ -335,18 +339,6 @@ private fun SidebarCard(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(stringResource(R.string.sidebar_position))
-                        Switch(
-                            checked = config.sidebarPosition,
-                            onCheckedChange = viewModel::setSidebarPosition
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
                         Text(stringResource(R.string.sidebar_swipe_to_expand))
                         Switch(
                             checked = swipeToExpand,
@@ -385,13 +377,13 @@ private fun SidebarCard(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(stringResource(R.string.sidebar_pill_width))
-                            Text("%.1f dp".format(pillWidth))
+                            Text("%.1f dp".format(pillWidthDp))
                         }
                         Slider(
-                            value = pillWidth,
-                            onValueChange = { pillWidth = it },
+                            value = pillWidthDp,
+                            onValueChange = { pillWidthDp = it },
                             onValueChangeFinished = {
-                                viewModel.setSidebarPillWidth(pillWidth)
+                                viewModel.setSidebarPillWidth(pillWidthDp)
                             },
                             valueRange = 2f..10f,
                             steps = 15
@@ -404,13 +396,13 @@ private fun SidebarCard(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(stringResource(R.string.sidebar_pill_height))
-                            Text("${pillHeight.toInt()} dp")
+                            Text("${pillHeightDp.toInt()} dp")
                         }
                         Slider(
-                            value = pillHeight,
-                            onValueChange = { pillHeight = it },
+                            value = pillHeightDp,
+                            onValueChange = { pillHeightDp = it },
                             onValueChangeFinished = {
-                                viewModel.setSidebarPillHeight(pillHeight.toInt())
+                                viewModel.setSidebarPillHeight(pillHeightDp.toInt())
                             },
                             valueRange = 40f..160f,
                             steps = 23

@@ -39,16 +39,21 @@ class MainViewModel @Inject constructor(
     val uiState: StateFlow<MainUiState> = combine(
         settingUseCase.config,
         settingUseCase.sidebarSwipeToExpand,
-        openCount,
-        activation
-    ) { config, swipeToExpand, count, act ->
+        settingUseCase.sidebarPillWidth,
+        settingUseCase.sidebarPillHeight,
+        openCount
+    ) { config, swipeToExpand, pillWidth, pillHeight, count ->
         MainUiState(
-            status = act.status,
-            versionText = act.versionText,
+            status = activation.value.status,
+            versionText = activation.value.versionText,
             openCount = count,
             config = config,
-            sidebarSwipeToExpand = swipeToExpand
+            sidebarSwipeToExpand = swipeToExpand,
+            sidebarPillWidth = pillWidth,
+            sidebarPillHeight = pillHeight
         )
+    }.combine(activation) { state, act ->
+        state.copy(status = act.status, versionText = act.versionText)
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
@@ -76,11 +81,6 @@ class MainViewModel @Inject constructor(
     fun setLaunchSidebarAtBoot(enabled: Boolean) =
         settingUseCase.updateConfig { it.copy(launchSideBarAtBoot = enabled) }
 
-    fun setSidebarPosition(right: Boolean) {
-        settingUseCase.updateConfig { it.copy(sidebarPosition = right) }
-        restartSidebar(delayMillis = 1000)
-    }
-
     fun setSidebarSwipeToExpand(enabled: Boolean) {
         settingUseCase.setSidebarSwipeToExpand(enabled)
         SidebarService.setSwipeToExpand(enabled)
@@ -92,13 +92,13 @@ class MainViewModel @Inject constructor(
     }
 
     fun setSidebarPillWidth(dp: Float) {
-        settingUseCase.updateConfig { it.copy(sidebarPillWidth = dp) }
-        restartSidebar(delayMillis = 500)
+        settingUseCase.setSidebarPillWidth(dp)
+        SidebarService.reloadOverlay()
     }
 
     fun setSidebarPillHeight(dp: Int) {
-        settingUseCase.updateConfig { it.copy(sidebarPillHeight = dp) }
-        restartSidebar(delayMillis = 500)
+        settingUseCase.setSidebarPillHeight(dp)
+        SidebarService.reloadOverlay()
     }
 
     fun launchSidebar() = startSidebarService()
@@ -120,7 +120,9 @@ class MainViewModel @Inject constructor(
         versionText = activation.value.versionText,
         openCount = openCount.value,
         config = settingUseCase.config.value,
-        sidebarSwipeToExpand = settingUseCase.sidebarSwipeToExpand.value
+        sidebarSwipeToExpand = settingUseCase.sidebarSwipeToExpand.value,
+        sidebarPillWidth = settingUseCase.sidebarPillWidth.value,
+        sidebarPillHeight = settingUseCase.sidebarPillHeight.value
     )
 
     private fun loadActivation(): Activation {

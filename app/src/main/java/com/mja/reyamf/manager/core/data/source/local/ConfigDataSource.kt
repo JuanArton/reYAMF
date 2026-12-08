@@ -20,6 +20,18 @@ class ConfigDataSource @Inject constructor(
     companion object {
         private const val KEY_USE_APP_LIST = "useAppList"
         const val KEY_SIDEBAR_SWIPE_TO_EXPAND = "sidebarSwipeToExpand"
+        const val KEY_SIDEBAR_PILL_WIDTH = "sidebarPillWidth"
+        const val KEY_SIDEBAR_PILL_HEIGHT = "sidebarPillHeight"
+        const val DEFAULT_SIDEBAR_PILL_WIDTH = 3.5f
+        const val DEFAULT_SIDEBAR_PILL_HEIGHT = 75
+
+        fun readPillWidth(context: Context): Float =
+            PreferenceManager.getDefaultSharedPreferences(context)
+                .getFloat(KEY_SIDEBAR_PILL_WIDTH, DEFAULT_SIDEBAR_PILL_WIDTH)
+
+        fun readPillHeight(context: Context): Int =
+            PreferenceManager.getDefaultSharedPreferences(context)
+                .getInt(KEY_SIDEBAR_PILL_HEIGHT, DEFAULT_SIDEBAR_PILL_HEIGHT)
     }
 
     private val preferences: SharedPreferences =
@@ -35,6 +47,14 @@ class ConfigDataSource @Inject constructor(
         MutableStateFlow(preferences.getBoolean(KEY_SIDEBAR_SWIPE_TO_EXPAND, true))
     val sidebarSwipeToExpand: StateFlow<Boolean> = _sidebarSwipeToExpand.asStateFlow()
 
+    private val _sidebarPillWidth =
+        MutableStateFlow(preferences.getFloat(KEY_SIDEBAR_PILL_WIDTH, DEFAULT_SIDEBAR_PILL_WIDTH))
+    val sidebarPillWidth: StateFlow<Float> = _sidebarPillWidth.asStateFlow()
+
+    private val _sidebarPillHeight =
+        MutableStateFlow(preferences.getInt(KEY_SIDEBAR_PILL_HEIGHT, DEFAULT_SIDEBAR_PILL_HEIGHT))
+    val sidebarPillHeight: StateFlow<Int> = _sidebarPillHeight.asStateFlow()
+
     fun setUseAppList(enabled: Boolean): Boolean {
         if (_useAppList.value == enabled) return false
         _useAppList.value = enabled
@@ -46,6 +66,18 @@ class ConfigDataSource @Inject constructor(
         if (_sidebarSwipeToExpand.value == enabled) return
         _sidebarSwipeToExpand.value = enabled
         preferences.edit().putBoolean(KEY_SIDEBAR_SWIPE_TO_EXPAND, enabled).apply()
+    }
+
+    fun setSidebarPillWidth(dp: Float) {
+        if (_sidebarPillWidth.value == dp) return
+        _sidebarPillWidth.value = dp
+        preferences.edit().putFloat(KEY_SIDEBAR_PILL_WIDTH, dp).apply()
+    }
+
+    fun setSidebarPillHeight(dp: Int) {
+        if (_sidebarPillHeight.value == dp) return
+        _sidebarPillHeight.value = dp
+        preferences.edit().putInt(KEY_SIDEBAR_PILL_HEIGHT, dp).apply()
     }
 
     private fun loadConfig(): Config {

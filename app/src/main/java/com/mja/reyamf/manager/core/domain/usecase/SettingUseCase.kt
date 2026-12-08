@@ -10,9 +10,17 @@ interface SettingUseCase {
 
     val sidebarSwipeToExpand: StateFlow<Boolean>
 
+    val sidebarPillWidth: StateFlow<Float>
+
+    val sidebarPillHeight: StateFlow<Int>
+
     fun updateConfig(transform: (Config) -> Config)
 
     fun setUseAppList(enabled: Boolean)
 
     fun setSidebarSwipeToExpand(enabled: Boolean)
+
+    fun setSidebarPillWidth(dp: Float)
+
+    fun setSidebarPillHeight(dp: Int)
 }

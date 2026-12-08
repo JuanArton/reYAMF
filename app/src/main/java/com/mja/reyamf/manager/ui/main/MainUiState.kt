@@ -7,5 +7,7 @@ data class MainUiState(
     val versionText: String = "",
     val openCount: Int = 0,
     val config: Config = Config(),
-    val sidebarSwipeToExpand: Boolean = true
+    val sidebarSwipeToExpand: Boolean = true,
+    val sidebarPillWidth: Float = 3.5f,
+    val sidebarPillHeight: Int = 75
 )

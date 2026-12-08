@@ -26,6 +26,7 @@ import com.mja.reyamf.common.gson
 import com.mja.reyamf.common.model.AppInfo
 import com.mja.reyamf.common.runMain
 import com.mja.reyamf.manager.applist.AppListWindow
+import com.mja.reyamf.manager.core.data.source.local.ConfigDataSource
 import com.mja.reyamf.manager.core.domain.repository.IReyamfRepository
 import com.mja.reyamf.manager.services.YAMFManagerProxy
 import com.mja.reyamf.manager.ui.sidebar.SidebarMenuScreen
@@ -109,8 +110,8 @@ class SidebarMenuService : LifecycleService() {
                         isLoading = isLoading,
                         isRightSide = isRightSide,
                         yOffsetPx = yOffsetPx,
-                        pillWidth = config.sidebarPillWidth.coerceIn(1f, 18f).dp,
-                        pillHeight = config.sidebarPillHeight.coerceIn(30, 300).dp,
+                        pillWidth = ConfigDataSource.readPillWidth(this@SidebarMenuService).coerceIn(1f, 18f).dp,
+                        pillHeight = ConfigDataSource.readPillHeight(this@SidebarMenuService).coerceIn(30, 300).dp,
                         onAppClick = { appInfo ->
                             handleAppClick(appInfo)
                         },
@@ -155,7 +156,7 @@ class SidebarMenuService : LifecycleService() {
         val rotation = display?.rotation ?: Surface.ROTATION_0
         val isLandscape = rotation == Surface.ROTATION_90 || rotation == Surface.ROTATION_270
         val position = if (!isLandscape) config.portraitY else config.landscapeY
-        val halfPillHeightDp = config.sidebarPillHeight.coerceIn(30, 300) / 2f
+        val halfPillHeightDp = ConfigDataSource.readPillHeight(this).coerceIn(30, 300) / 2f
         yOffsetPx = (Resources.getSystem().displayMetrics.heightPixels / 2 + position) -
                 (halfPillHeightDp * resources.displayMetrics.density).toInt()
     }

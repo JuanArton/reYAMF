@@ -20,6 +20,10 @@ class SettingRepository @Inject constructor(
 
     override val sidebarSwipeToExpand: StateFlow<Boolean> = dataSource.sidebarSwipeToExpand
 
+    override val sidebarPillWidth: StateFlow<Float> = dataSource.sidebarPillWidth
+
+    override val sidebarPillHeight: StateFlow<Int> = dataSource.sidebarPillHeight
+
     private var hasLocalEdits = false
 
     init {
@@ -39,6 +43,14 @@ class SettingRepository @Inject constructor(
 
     override fun setSidebarSwipeToExpand(enabled: Boolean) {
         dataSource.setSidebarSwipeToExpand(enabled)
+    }
+
+    override fun setSidebarPillWidth(dp: Float) {
+        dataSource.setSidebarPillWidth(dp)
+    }
+
+    override fun setSidebarPillHeight(dp: Int) {
+        dataSource.setSidebarPillHeight(dp)
     }
 
     private fun reload() {

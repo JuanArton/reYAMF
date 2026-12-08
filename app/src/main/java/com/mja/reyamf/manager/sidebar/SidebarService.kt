@@ -1,5 +1,8 @@
 package com.mja.reyamf.manager.sidebar
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -18,11 +21,15 @@ import android.view.VelocityTracker
 import android.view.ViewConfiguration
 import android.view.WindowManager
 import androidx.appcompat.view.ContextThemeWrapper
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -68,6 +75,11 @@ class SidebarService : Service() {
         private const val FAST_FLING_VELOCITY_DP = 400f
         private const val CANCEL_FLING_VELOCITY_DP = -250f
         private const val COMMIT_PROGRESS_THRESHOLD = 0.35f
+        private const val TOSS_VELOCITY_DP = 350f
+        private const val SIDE_ANIMATION_MS = 160L
+        private const val TOUCH_AREA_WIDTH_DP = 25f
+        private const val DRAG_PILL_WIDTH_DP = 20f
+        private const val DRAG_PILL_ANIM_MS = 120
 
         @Volatile
         private var instance: SidebarService? = null
@@ -87,6 +99,14 @@ class SidebarService : Service() {
             val service = instance ?: return
             runMain {
                 service.applySwipeToExpand(enabled)
+            }
+        }
+
+        /** Rebuilds the pill overlay so size changes apply immediately. */
+        fun reloadOverlay() {
+            val service = instance ?: return
+            runMain {
+                service.recreateOverlay()
             }
         }
 
@@ -141,6 +161,10 @@ class SidebarService : Service() {
     private var isInteractiveDragging = false
     private var movedBeyondTapSlop = false
     private var velocityTracker: VelocityTracker? = null
+    private var sideAnimator: ValueAnimator? = null
+    private var isDragActive = false
+    private val pillOnRight = mutableStateOf(false)
+    private val isDragMode = mutableStateOf(false)
     private val touchSlop by lazy { ViewConfiguration.get(this).scaledTouchSlop.toFloat() }
 
     private val appLaunchListener = object : IAppLaunchListener.Stub() {
@@ -227,7 +251,7 @@ class SidebarService : Service() {
         ).apply {
             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
             gravity = Gravity.NO_GRAVITY
-            x = if (config.sidebarPosition) 100000 else -100000
+            x = edgeX(config.sidebarPosition)
         }
 
         val displayManager = getSystemService(DISPLAY_SERVICE) as DisplayManager
@@ -251,10 +275,11 @@ class SidebarService : Service() {
             (config.sidebarTransparency * 255 / 100)
         val pillColor = android.graphics.Color.argb(pillAlpha, 0xAA, 0xAA, 0xAA)
 
-        val isRight = config.sidebarPosition
-        val pillWidthDp = config.sidebarPillWidth.coerceIn(1f, 18f).dp
-        val pillHeightDp = config.sidebarPillHeight.coerceIn(30, 300).dp
-        val pillCornerDp = (config.sidebarPillHeight / 2).coerceAtMost(20).dp
+        pillOnRight.value = config.sidebarPosition
+        isDragMode.value = false
+        val pillWidthDp = ConfigDataSource.readPillWidth(this).coerceIn(1f, 18f).dp
+        val pillHeightDp = ConfigDataSource.readPillHeight(this).coerceIn(30, 300).dp
+        val pillCornerDp = (ConfigDataSource.readPillHeight(this) / 2).coerceAtMost(20).dp
         val owner = OverlayLifecycleOwner()
         lifecycleOwner = owner
         composeView = ComposeView(themedContext).apply {
@@ -264,8 +289,14 @@ class SidebarService : Service() {
                 handleTouchEvent(event)
             }
             setContent {
+                val isRight = pillOnRight.value
+                val pillWidth by animateDpAsState(
+                    targetValue = if (isDragMode.value) DRAG_PILL_WIDTH_DP.dp else pillWidthDp,
+                    animationSpec = tween(DRAG_PILL_ANIM_MS),
+                    label = "pillWidth"
+                )
                 Box(
-                    modifier = Modifier.size(width = 25.dp, height = pillHeightDp),
+                    modifier = Modifier.size(width = TOUCH_AREA_WIDTH_DP.dp, height = pillHeightDp),
                     contentAlignment = if (isRight) Alignment.CenterEnd else Alignment.CenterStart
                 ) {
                     Box(
@@ -274,7 +305,7 @@ class SidebarService : Service() {
                                 start = if (!isRight) 5.dp else 0.dp,
                                 end = if (isRight) 5.dp else 0.dp
                             )
-                            .size(width = pillWidthDp, height = pillHeightDp)
+                            .size(width = pillWidth, height = pillHeightDp)
                             .clip(RoundedCornerShape(pillCornerDp))
                             .background(Color(pillColor))
                     )
@@ -286,6 +317,9 @@ class SidebarService : Service() {
         instance = this
 
         composeView.post {
+            if (!movable && !isInteractiveDragging && sideAnimator == null) {
+                params.x = edgeX(config.sidebarPosition)
+            }
             runCatching { windowManager.updateViewLayout(composeView, params) }
             updateSystemGestureExclusion()
         }
@@ -298,9 +332,13 @@ class SidebarService : Service() {
                 else -> 0
             }
             val targetY = if (newOrientation == 0) config.portraitY else config.landscapeY
-            if (orientation != newOrientation || params.y != targetY) {
+            val rotationChanged = orientation != newOrientation
+            if (rotationChanged || params.y != targetY) {
                 orientation = newOrientation
                 params.y = targetY
+                if (rotationChanged || (!movable && !isInteractiveDragging && sideAnimator == null)) {
+                    params.x = edgeX(config.sidebarPosition)
+                }
                 runCatching { windowManager.updateViewLayout(composeView, params) }
             }
             updateSystemGestureExclusion()
@@ -347,7 +385,10 @@ class SidebarService : Service() {
         movable = false
         if (wasMovable) {
             persistConfig()
+            animatePillToEdge(config.sidebarPosition) { isDragMode.value = false }
             updateSystemGestureExclusion()
+        } else {
+            isDragMode.value = false
         }
         if (isInteractiveDragging) {
             SidebarGestureBridge.finishDrag(commit = false)
@@ -356,6 +397,7 @@ class SidebarService : Service() {
         recycleVelocityTracker()
         isInteractiveDragging = false
         movedBeyondTapSlop = false
+        isDragActive = false
     }
 
     private fun openApp(event: MotionEvent): Boolean {
@@ -366,9 +408,12 @@ class SidebarService : Service() {
         velocityTracker = null
 
         if (wasMovable) {
+            finishToss(event, tracker)
             persistConfig()
+            animatePillToEdge(config.sidebarPosition) { isDragMode.value = false }
             updateSystemGestureExclusion()
         } else if (isInteractiveDragging) {
+            isDragMode.value = false
             var inwardVelocity = 0f
             if (tracker != null) {
                 addScreenVelocityEvent(tracker, event)
@@ -390,6 +435,7 @@ class SidebarService : Service() {
                 if (::composeView.isInitialized) composeView.alpha = 1f
             }
         } else if (!isSwipeToExpandEnabled) {
+            isDragMode.value = false
             val absDx = abs(event.rawX - initialTouchX)
             val absDy = abs(event.rawY - initialTouchY)
             val isTap = !movedBeyondTapSlop && absDx <= touchSlop && absDy <= touchSlop
@@ -402,16 +448,94 @@ class SidebarService : Service() {
         tracker?.recycle()
         isInteractiveDragging = false
         movedBeyondTapSlop = false
+        isDragActive = false
         return true
+    }
+
+    private fun finishToss(event: MotionEvent, tracker: VelocityTracker?) {
+        var vx = 0f
+        if (tracker != null) {
+            addScreenVelocityEvent(tracker, event)
+            tracker.computeCurrentVelocity(1000)
+            vx = tracker.xVelocity
+        }
+        val tossVelocityPx = TOSS_VELOCITY_DP.dpToPx()
+        val onRight = when {
+            vx >= tossVelocityPx -> true
+            vx <= -tossVelocityPx -> false
+            else -> params.x >= 0
+        }
+        if (onRight == config.sidebarPosition) return
+        config.sidebarPosition = onRight
+        pillOnRight.value = onRight
+        vibratePhone(this)
+    }
+
+    private fun edgeX(onRight: Boolean): Int {
+        val screenWidth = resources.displayMetrics.widthPixels
+        val viewWidth = if (::composeView.isInitialized && composeView.width > 0) {
+            composeView.width
+        } else {
+            TOUCH_AREA_WIDTH_DP.dpToPx().toInt()
+        }
+        val halfSpan = ((screenWidth - viewWidth) / 2).coerceAtLeast(0)
+        return if (onRight) halfSpan else -halfSpan
+    }
+
+    private fun animatePillToEdge(onRight: Boolean, onFinished: () -> Unit = {}) {
+        if (!::composeView.isInitialized || composeView.width <= 0) {
+            onFinished()
+            return
+        }
+        val targetX = edgeX(onRight)
+        if (params.x == targetX) {
+            onFinished()
+            return
+        }
+        val previous = sideAnimator
+        sideAnimator = null
+        previous?.cancel()
+        val animator = ValueAnimator.ofInt(params.x, targetX).apply {
+            duration = SIDE_ANIMATION_MS
+            addUpdateListener {
+                params.x = it.animatedValue as Int
+                runCatching { windowManager.updateViewLayout(composeView, params) }
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    if (sideAnimator !== animation) return
+                    sideAnimator = null
+                    onFinished()
+                }
+            })
+        }
+        sideAnimator = animator
+        animator.start()
     }
 
     private fun moveSidebar(event: MotionEvent): Boolean {
         swipeX = event.rawX.toInt()
-        val dx = event.rawX - initialTouchX
-        val dy = event.rawY - initialTouchY
 
         if (movable) {
-            params.y = initialY + dy.toInt()
+            velocityTracker?.let { addScreenVelocityEvent(it, event) }
+            if (!isDragActive) {
+                isDragActive = true
+                if (isInteractiveDragging) {
+                    isInteractiveDragging = false
+                    SidebarGestureBridge.finishDrag(commit = false)
+                    if (::composeView.isInitialized) composeView.alpha = 1f
+                }
+                initialX = params.x
+                initialY = params.y
+                initialTouchX = event.rawX
+                initialTouchY = event.rawY
+                return true
+            }
+            val dragDx = event.rawX - initialTouchX
+            val dragDy = event.rawY - initialTouchY
+            val halfSpan = edgeX(true)
+            params.x = (initialX + dragDx).toInt().coerceIn(-halfSpan, halfSpan)
+            params.y = initialY + dragDy.toInt()
             runCatching { windowManager.updateViewLayout(composeView, params) }
             updateConfigY(params.y)
             getPillBounds()
@@ -419,10 +543,11 @@ class SidebarService : Service() {
             return true
         }
 
+        val dx = event.rawX - initialTouchX
+        val dy = event.rawY - initialTouchY
         val absDx = abs(dx)
         val absDy = abs(dy)
         if (absDx > touchSlop || absDy > touchSlop) {
-            job?.cancel()
             movedBeyondTapSlop = true
         }
 
@@ -430,6 +555,7 @@ class SidebarService : Service() {
             velocityTracker?.let { addScreenVelocityEvent(it, event) }
             val inwardDx = if (config.sidebarPosition) -dx else dx
             if (!isInteractiveDragging && inwardDx > touchSlop && inwardDx > absDy) {
+                job?.cancel()
                 isInteractiveDragging = true
                 val initialProgress = ((inwardDx - touchSlop) / EXPAND_DISTANCE_DP.dpToPx())
                     .coerceIn(0f, 1.06f)
@@ -484,19 +610,18 @@ class SidebarService : Service() {
     private fun storeTouchs(event: MotionEvent): Boolean {
         isInteractiveDragging = false
         movedBeyondTapSlop = false
+        isDragActive = false
+        initialX = params.x
         if (::composeView.isInitialized) {
             val loc = IntArray(2)
             composeView.getLocationOnScreen(loc)
             SidebarGestureBridge.pillTopOnScreenY = loc[1]
         }
         recycleVelocityTracker()
-        if (isSwipeToExpandEnabled) {
-            velocityTracker = VelocityTracker.obtain()?.also {
-                addScreenVelocityEvent(it, event)
-            }
+        velocityTracker = VelocityTracker.obtain()?.also {
+            addScreenVelocityEvent(it, event)
         }
         startCounter()
-        initialX = params.x
         initialY = params.y
         initialTouchX = event.rawX
         initialTouchY = event.rawY
@@ -504,9 +629,15 @@ class SidebarService : Service() {
     }
 
     private fun startCounter() {
-        job = CoroutineScope(Dispatchers.IO).launch {
+        job = CoroutineScope(Dispatchers.Main).launch {
             delay(200)
             movable = true
+            if (isInteractiveDragging) {
+                isInteractiveDragging = false
+                SidebarGestureBridge.finishDrag(commit = false)
+                if (::composeView.isInitialized) composeView.alpha = 1f
+            }
+            isDragMode.value = true
             vibratePhone(this@SidebarService)
         }
     }
@@ -550,6 +681,8 @@ class SidebarService : Service() {
     private fun stopService() {
         if (instance === this) instance = null
         isServiceRunning = false
+        sideAnimator?.cancel()
+        sideAnimator = null
         unregisterAppLaunchListener()
         try {
             windowManager.removeView(composeView)
@@ -566,6 +699,8 @@ class SidebarService : Service() {
     override fun onDestroy() {
         if (instance === this) instance = null
         isServiceRunning = false
+        sideAnimator?.cancel()
+        sideAnimator = null
         recycleVelocityTracker()
         unregisterAppLaunchListener()
         try {

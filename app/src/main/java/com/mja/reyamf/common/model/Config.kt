@@ -35,9 +35,6 @@ data class Config(
     var sidebarTransparency: Int = 80,
     var windowRoundedCorner: Int = 20,
     var sidebarPosition: Boolean = false,
-    /* Sidebar pill size in dp (the visible grip handle, not the touch area). */
-    var sidebarPillWidth: Float = 3.5f,
-    var sidebarPillHeight: Int = 75,
     /*
      * animationSpeed: duration in milliseconds for window animations.
      * 0   = disabled (instant, no animation)
