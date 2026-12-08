@@ -70,6 +70,7 @@ import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
@@ -90,6 +91,8 @@ fun SidebarMenuScreen(
     isLoading: Boolean,
     isRightSide: Boolean,
     yOffsetPx: Int,
+    pillWidth: Dp,
+    pillHeight: Dp,
     onAppClick: (AppInfo) -> Unit,
     onAppLongClick: (AppInfo) -> Unit,
     onOpenAppList: () -> Unit,
@@ -152,8 +155,8 @@ fun SidebarMenuScreen(
 
     val rawProgress = animProgress.value.coerceAtLeast(0f)
     val clampedProgress = rawProgress.coerceIn(0f, 1f)
-    val expandWidth = lerp(4.dp, 70.dp, rawProgress.coerceAtMost(1.06f))
-    val expandHeight = lerp(75.dp, 350.dp, clampedProgress)
+    val expandWidth = lerp(pillWidth, 70.dp, rawProgress.coerceAtMost(1.06f))
+    val expandHeight = lerp(pillHeight, 350.dp, clampedProgress)
     val edgePadding = lerp(5.dp, 6.dp, clampedProgress)
     val isContentVisible = !SidebarGestureBridge.isDragging && !isClosing && clampedProgress >= 0.96f
     val animatedContentAlpha by animateFloatAsState(

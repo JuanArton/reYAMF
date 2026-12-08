@@ -283,6 +283,12 @@ private fun SidebarCard(
     var transparency by remember(config.sidebarTransparency) {
         mutableFloatStateOf(config.sidebarTransparency.toFloat())
     }
+    var pillWidth by remember(config.sidebarPillWidth) {
+        mutableFloatStateOf(config.sidebarPillWidth)
+    }
+    var pillHeight by remember(config.sidebarPillHeight) {
+        mutableFloatStateOf(config.sidebarPillHeight.toFloat())
+    }
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -370,6 +376,44 @@ private fun SidebarCard(
                                 viewModel.setSidebarTransparency(transparency.toInt())
                             },
                             valueRange = 0f..255f
+                        )
+                    }
+
+                    Column {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(stringResource(R.string.sidebar_pill_width))
+                            Text("%.1f dp".format(pillWidth))
+                        }
+                        Slider(
+                            value = pillWidth,
+                            onValueChange = { pillWidth = it },
+                            onValueChangeFinished = {
+                                viewModel.setSidebarPillWidth(pillWidth)
+                            },
+                            valueRange = 2f..10f,
+                            steps = 15
+                        )
+                    }
+
+                    Column {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(stringResource(R.string.sidebar_pill_height))
+                            Text("${pillHeight.toInt()} dp")
+                        }
+                        Slider(
+                            value = pillHeight,
+                            onValueChange = { pillHeight = it },
+                            onValueChangeFinished = {
+                                viewModel.setSidebarPillHeight(pillHeight.toInt())
+                            },
+                            valueRange = 40f..160f,
+                            steps = 23
                         )
                     }
                 }

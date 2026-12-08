@@ -182,8 +182,20 @@ class SidebarService : Service() {
             initSidebar()
         } else {
             reloadConfig()
+            recreateOverlay()
         }
         return START_STICKY
+    }
+
+    private fun recreateOverlay() {
+        if (!::composeView.isInitialized) {
+            initSidebar()
+            return
+        }
+        runCatching { windowManager.removeViewImmediate(composeView) }
+        lifecycleOwner?.destroy()
+        lifecycleOwner = null
+        initSidebar()
     }
 
     private fun reloadConfig() {
@@ -240,6 +252,9 @@ class SidebarService : Service() {
         val pillColor = android.graphics.Color.argb(pillAlpha, 0xAA, 0xAA, 0xAA)
 
         val isRight = config.sidebarPosition
+        val pillWidthDp = config.sidebarPillWidth.coerceIn(1f, 18f).dp
+        val pillHeightDp = config.sidebarPillHeight.coerceIn(30, 300).dp
+        val pillCornerDp = (config.sidebarPillHeight / 2).coerceAtMost(20).dp
         val owner = OverlayLifecycleOwner()
         lifecycleOwner = owner
         composeView = ComposeView(themedContext).apply {
@@ -250,7 +265,7 @@ class SidebarService : Service() {
             }
             setContent {
                 Box(
-                    modifier = Modifier.size(width = 25.dp, height = 75.dp),
+                    modifier = Modifier.size(width = 25.dp, height = pillHeightDp),
                     contentAlignment = if (isRight) Alignment.CenterEnd else Alignment.CenterStart
                 ) {
                     Box(
@@ -259,8 +274,8 @@ class SidebarService : Service() {
                                 start = if (!isRight) 5.dp else 0.dp,
                                 end = if (isRight) 5.dp else 0.dp
                             )
-                            .size(width = 3.5.dp, height = 75.dp)
-                            .clip(RoundedCornerShape(20.dp))
+                            .size(width = pillWidthDp, height = pillHeightDp)
+                            .clip(RoundedCornerShape(pillCornerDp))
                             .background(Color(pillColor))
                     )
                 }

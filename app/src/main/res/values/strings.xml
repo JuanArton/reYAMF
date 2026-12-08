@@ -56,6 +56,8 @@
     <string name="launch_sidebar">Launch sidebar</string>
     <string name="reduce_dpi">Reduce DPI</string>
     <string name="sidebar_transparency">Sidebar Transparency</string>
+    <string name="sidebar_pill_width">Sidebar Pill Width</string>
+    <string name="sidebar_pill_height">Sidebar Pill Height</string>
     <string name="_80">80</string>
     <string name="window_rounded_corner">Window Rounded Corner</string>
     <string name="_20">20</string>

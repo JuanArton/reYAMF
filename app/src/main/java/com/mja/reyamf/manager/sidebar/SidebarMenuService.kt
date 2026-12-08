@@ -17,6 +17,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
 import com.juanarton.batterysense.batterymonitorservice.ServiceState
@@ -108,6 +109,8 @@ class SidebarMenuService : LifecycleService() {
                         isLoading = isLoading,
                         isRightSide = isRightSide,
                         yOffsetPx = yOffsetPx,
+                        pillWidth = config.sidebarPillWidth.coerceIn(1f, 18f).dp,
+                        pillHeight = config.sidebarPillHeight.coerceIn(30, 300).dp,
                         onAppClick = { appInfo ->
                             handleAppClick(appInfo)
                         },
@@ -152,8 +155,9 @@ class SidebarMenuService : LifecycleService() {
         val rotation = display?.rotation ?: Surface.ROTATION_0
         val isLandscape = rotation == Surface.ROTATION_90 || rotation == Surface.ROTATION_270
         val position = if (!isLandscape) config.portraitY else config.landscapeY
+        val halfPillHeightDp = config.sidebarPillHeight.coerceIn(30, 300) / 2f
         yOffsetPx = (Resources.getSystem().displayMetrics.heightPixels / 2 + position) -
-                (37.5f * resources.displayMetrics.density).toInt()
+                (halfPillHeightDp * resources.displayMetrics.density).toInt()
     }
 
     private fun loadSidebarApps() {

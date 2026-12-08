@@ -56,6 +56,8 @@
     <string name="launch_sidebar">启动侧边栏</string>
     <string name="reduce_dpi">DPI 缩减</string>
     <string name="sidebar_transparency">侧边栏透明度</string>
+    <string name="sidebar_pill_width">侧边栏把手宽度</string>
+    <string name="sidebar_pill_height">侧边栏把手高度</string>
     <string name="_80">80</string>
     <string name="window_rounded_corner">窗口圆角大小</string>
     <string name="_20">20</string>
