@@ -177,7 +177,7 @@ fun SidebarMenuScreen(
             .onGloballyPositioned { coords ->
                 menuTopOnScreenY = coords.positionOnScreen().y.toInt()
             }
-            .background(Color.Black.copy(alpha = scrimAlpha))
+            .background(Color.Black.copy(0.0f))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
